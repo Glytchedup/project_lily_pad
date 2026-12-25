@@ -94,6 +94,22 @@ class EscapeConfig:
 
 
 @dataclass(frozen=True)
+class ExperienceConfig:
+    mode: str = "classic"        # stage | classic
+
+
+@dataclass(frozen=True)
+class StageConfig:
+    light: str = "day"                 # day | moon
+    wind_down_minutes: float = 10.0    # engaged play before dusk; 0 = never
+    rest_minutes: float = 30.0         # asleep this long and a new day starts
+    hold_seconds: float = 6.5          # a friend stays this long after the last press
+    word: bool = True                  # print the friend's name
+    goodnight_combo: tuple[str, ...] = ("LEFTSHIFT", "RIGHTSHIFT", "ENTER")
+    goodnight_hold: float = 2.0
+
+
+@dataclass(frozen=True)
 class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
@@ -102,6 +118,8 @@ class Config:
     lighting: LightingConfig = field(default_factory=LightingConfig)
     escape: EscapeConfig = field(default_factory=EscapeConfig)
     scene: SceneConfig = field(default_factory=SceneConfig)
+    experience: ExperienceConfig = field(default_factory=ExperienceConfig)
+    stage: StageConfig = field(default_factory=StageConfig)
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -142,6 +160,26 @@ def _count(data: dict, name: str, default: int, minimum: int = 1) -> int:
     if type(value) is not int or value < minimum:
         raise ValueError(f"{name} must be an integer of at least {minimum}, got {value!r}")
     return value
+
+
+def _load_stage(data: dict) -> StageConfig:
+    minutes = {}
+    for key in ("wind_down_minutes", "rest_minutes", "goodnight_hold"):
+        minutes[key] = _number(data, f"stage.{key}", getattr(StageConfig, key))
+        if minutes[key] < 0:
+            raise ValueError(f"stage.{key} must not be negative, got {minutes[key]!r}")
+    hold = _number(data, "stage.hold_seconds", StageConfig.hold_seconds)
+    if hold <= 0:
+        raise ValueError(f"stage.hold_seconds must be positive, got {hold!r}")
+    combo = _value(data, "stage.goodnight_combo", StageConfig.goodnight_combo)
+    if not isinstance(combo, (list, tuple)) or not all(isinstance(k, str) for k in combo):
+        raise ValueError(f"stage.goodnight_combo must be a list of key names, got {combo!r}")
+    if len(set(combo)) < 2:
+        raise ValueError("stage.goodnight_combo needs at least 2 keys: one is too easy to mash")
+    return StageConfig(
+        light=_choice(data, "stage.light", StageConfig.light, "day", "moon"),
+        hold_seconds=hold, word=_flag(data, "stage.word", StageConfig.word),
+        goodnight_combo=tuple(k.upper() for k in combo), **minutes)
 
 
 def load(path: str | Path | None = None) -> Config:
@@ -264,4 +302,8 @@ def load(path: str | Path | None = None) -> Config:
                 0.0, _number(data, "escape.summary_seconds", EscapeConfig.summary_seconds)
             ),
         ),
+        experience=ExperienceConfig(
+            mode=_choice(data, "experience.mode", ExperienceConfig.mode, "stage", "classic"),
+        ),
+        stage=_load_stage(data),
     )

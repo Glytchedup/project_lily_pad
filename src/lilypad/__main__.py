@@ -337,8 +337,10 @@ def main(argv: list[str] | None = None) -> int:
     from .escape import EscapeHatch
     from .input.mapper import KeyMapper
     from .lighting import make_backend
+    from .stage import runtime
 
     cfg = load_config(_find_config(args.config))
+    staged = runtime.is_stage(cfg)
 
     pygame.init()
     # After pygame.init(), which installs SDL's own handlers, and before the
@@ -368,12 +370,15 @@ def main(argv: list[str] | None = None) -> int:
     root = asset_root(kiosk=kiosk)
     set_art_mode(cfg.effects.animal_art, root=root)
     critter.set_pip_art(cfg.effects.pip_art, root=root)
-    from .effects import letters
-    letters.set_letter_art(cfg.effects.animal_art, root=root)
-    letters.set_eye_art(cfg.effects.animal_art, root=root)
-    set_fx_style(cfg.effects.fx_style, root=root)
-    prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
-            layout=layout_for(cfg.scene.world))
+    if not staged:
+        # The stage shows none of this and builds its own pictures; the Pi has no room for both.
+        # (The two calls above only choose a route: the parent's exit card draws with it.)
+        from .effects import letters
+        letters.set_letter_art(cfg.effects.animal_art, root=root)
+        letters.set_eye_art(cfg.effects.animal_art, root=root)
+        set_fx_style(cfg.effects.fx_style, root=root)
+        prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
+                layout=layout_for(cfg.scene.world))
 
     # Input backend
     if args.smoke is not None:
@@ -389,32 +394,38 @@ def main(argv: list[str] | None = None) -> int:
 
     # Lighting: kiosk defaults to config/auto; dev defaults to mock
     lighting_pref = args.lighting or (cfg.lighting.backend if kiosk else "mock")
-    engine = EffectEngine.from_config(size, cfg, root=root, lily_seed=42 if args.smoke else None)
-    lighting = PlaygroundLighting(make_backend(lighting_pref), engine,
-                              fps=cfg.lighting.fps,
-                              brightness=cfg.lighting.brightness,
-                              mirror_animals=cfg.lighting.mirror_animals)
+    if staged:
+        engine = runtime.build_engine(size, cfg, root=root)
+        lighting = runtime.build_lighting(make_backend(lighting_pref), cfg)
+        audio = runtime.build_audio(cfg, kiosk=kiosk)
+        runtime.connect(engine, audio)
+    else:
+        engine = EffectEngine.from_config(size, cfg, root=root, lily_seed=42 if args.smoke else None)
+        lighting = PlaygroundLighting(make_backend(lighting_pref), engine,
+                                      fps=cfg.lighting.fps,
+                                      brightness=cfg.lighting.brightness,
+                                      mirror_animals=cfg.lighting.mirror_animals)
 
-    audio = PlaygroundAudio(Path("assets/sounds/generated") if not kiosk
-                        else Path("/opt/lilypad/sounds"),
-                        mute=cfg.audio.mute, volume=cfg.audio.volume,
-                        voice=cfg.audio.voice, phrases=cfg.audio.phrases,
-                        count_aloud=cfg.audio.count_aloud, party_show=cfg.music.party_show,
-                        key_notes=cfg.music.key_notes,
-                        tunes=cfg.music.tunes,
-                        tune_volume=cfg.music.tune_volume,
-                        background_folder=Path(cfg.music.background_folder) if not kiosk
-                                          else Path("/opt/lilypad") / cfg.music.background_folder,
-                        fade_after=cfg.music.fade_after,
-                        reward_seconds=cfg.music.reward_seconds,
-                        reward_presses=cfg.music.reward_presses,
-                        reward_window=cfg.music.reward_window,
-                        reward_rule=cfg.music.reward_rule,
-                        reward_animals=cfg.music.reward_animals,
-                        reward_min_gap=cfg.music.reward_min_gap,
-                        bundled_tracks=cfg.music.bundled_tracks, reward_source=cfg.music.reward_source,
-                        party_volume=cfg.music.party_volume,
-                        party_duck=cfg.music.party_duck)
+        audio = PlaygroundAudio(Path("assets/sounds/generated") if not kiosk
+                            else Path("/opt/lilypad/sounds"),
+                            mute=cfg.audio.mute, volume=cfg.audio.volume,
+                            voice=cfg.audio.voice, phrases=cfg.audio.phrases,
+                            count_aloud=cfg.audio.count_aloud, party_show=cfg.music.party_show,
+                            key_notes=cfg.music.key_notes,
+                            tunes=cfg.music.tunes,
+                            tune_volume=cfg.music.tune_volume,
+                            background_folder=Path(cfg.music.background_folder) if not kiosk
+                                              else Path("/opt/lilypad") / cfg.music.background_folder,
+                            fade_after=cfg.music.fade_after,
+                            reward_seconds=cfg.music.reward_seconds,
+                            reward_presses=cfg.music.reward_presses,
+                            reward_window=cfg.music.reward_window,
+                            reward_rule=cfg.music.reward_rule,
+                            reward_animals=cfg.music.reward_animals,
+                            reward_min_gap=cfg.music.reward_min_gap,
+                            bundled_tracks=cfg.music.bundled_tracks, reward_source=cfg.music.reward_source,
+                            party_volume=cfg.music.party_volume,
+                            party_duck=cfg.music.party_duck)
 
     mapper = KeyMapper(chord_window=cfg.effects.chord_window)
     escape = EscapeHatch(combo=cfg.escape.combo,
@@ -439,6 +450,9 @@ def main(argv: list[str] | None = None) -> int:
         play.on_action(action, now)
         audio.on_action(action)
         engine.spawn(action, now)
+        if staged:
+            runtime.after_spawn(engine, audio, lighting, now)
+            return
         if engine.praise:
             audio.narrate(engine.praise, now)
             engine.praise = None
@@ -497,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
                 escaped = True
                 break
 
+            if staged:
+                runtime.before_update(engine, audio, input_backend.held_keys(), now)
             if not cfg.music.party_show:
                 # Preserve the classic fanfare's first frame and its RNG order.
                 engine.update(dt, now)
@@ -515,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
             if cfg.music.party_show:
                 engine.update(dt, now)
                 audio.set_idle(engine.attract is not None)
+            if staged:
+                runtime.after_update(engine, audio, lighting, now)
             # Dark screen, dark keyboard.
             lighting.set_sleep(engine.asleep)
             engine.draw(screen)

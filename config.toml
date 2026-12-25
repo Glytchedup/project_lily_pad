@@ -2,6 +2,28 @@
 # On the Pi this lives at /etc/lilypad/config.toml (install.sh copies it there);
 # in dev mode the copy in the repo root is used.
 
+[experience]
+# "stage"   : a page of a board book. One key brings one friend, one word, one sound.
+# "classic" : the busy pond, with giant letters, crossing animals and fireworks.
+mode = "stage"
+
+[stage]
+# Used only when mode = "stage".
+# The page: "day" or "moon" (moonlit from the start, for the evening).
+light = "day"
+# Minutes of real play before the sun goes down and the page says night night, 0 = never.
+wind_down_minutes = 10.0
+# Minutes the screen has to sleep before a new day starts.
+rest_minutes = 30.0
+# Seconds a friend stays after the last press that reached it.
+hold_seconds = 6.5
+# Print the friend's name on the bank.
+word = true
+# Parent's goodnight gesture: hold ALL of these for `goodnight_hold` seconds to start the
+# sunset early, or to start a new day once it is night.
+goodnight_combo = ["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]
+goodnight_hold = 2.0
+
 [audio]
 # Master mute. true = no sound at all, regardless of volume.
 mute = false

@@ -1,0 +1,342 @@
+"""The stage: decides what a key press did, shows it, and says so in cues.
+
+The main loop drives it through the same calls as the classic ``EffectEngine``. Time and
+chance come only from the ``now`` / ``dt`` passed in and from its own seeded random source,
+so one run of a script is exactly like the next.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from pathlib import Path
+
+import pygame
+
+from . import Cue, cast
+from .art import PageGrade, StageArt
+from .companions import SMALL_HOP, Companions
+from .counting import Counting
+from .daisies import Daisies
+from .friend import DROP_SECONDS, Friend
+from .layout import Layout
+from .night import Night
+from .party import PartyShow
+from .press import PressClassifier
+
+log = logging.getLogger(__name__)
+
+TAP_EVERY = 0.12             # seconds between quiet taps, however fast the keys come
+SUBJECT_EVERY = 0.5          # a new subject is not replaced sooner than this
+REGRADE_EVERY = 0.5          # the page is repainted at most this often
+DEFAULT_NAME_SECONDS = 0.7
+_SEED = 20
+#: Mapper actions that are not a key going down.
+_NOT_A_PRESS = frozenset({"chord", "mash_start", "mash_end", "hold_start", "hold_end"})
+
+
+class StageEngine:
+    # What the classic scene has and the page has not; the main loop asks for each.
+    praise = album = attract = storybook = show = parade = None
+    blooms: tuple = ()
+
+    def __init__(self, size: tuple[int, int], cfg, *, root: Path,
+                 rng: random.Random | None = None, lily_seed: int | None = None) -> None:
+        started = time.perf_counter()            # for the log line below, nothing else
+        self.size = size
+        self.rng = rng or random.Random(_SEED if lily_seed is None else lily_seed)
+        self.layout = Layout(size)
+        self.art = StageArt(self.layout, root=root, lily=cfg.scene.lily)
+        self._show_word = cfg.stage.word
+        self._sleep_timeout = cfg.display.sleep_timeout
+
+        #: Set by the main loop: called with (name, now) when a press brings a friend up.
+        self.on_animal = None
+        #: Set by ``runtime.connect``: how long the narrator takes to say a name, and how long
+        #: the friend's own sound lasts.
+        self.name_seconds = lambda name: DEFAULT_NAME_SECONDS
+        self.voice_seconds = lambda name: 0.0
+
+        self.asleep = False
+        self.last_action_time: float | None = None
+        self.friends_met: list[str] = []         # this session, first met first
+        self.last_friend: str | None = None
+        self._slept_at = 0.0
+        self._now = 0.0
+        self._cues: list[Cue] = []
+        self._presses = PressClassifier()
+        self._tap_at = float("-inf")
+        self._subject_at = float("-inf")
+        self._friend: Friend | None = None
+        self._outgoing: list[Friend] = []
+
+        self.daisies = Daisies(self.art)
+        self.companions = Companions(self.art, self.rng)
+        self.counting = Counting(self)
+        self.party_show = PartyShow(self)
+        self.night = Night(self, cfg.stage)
+        self._grade = PageGrade()
+        self._graded_at = float("-inf")
+        held = self.art.held()
+        log.info("stage ready at %dx%d in %.1f s: pictures hold %.0f MB", *size,
+                 time.perf_counter() - started, sum(held.values()) / 1e6)
+
+    @classmethod
+    def from_config(cls, size, cfg, *, root, rng=None, lily_seed=None) -> StageEngine:
+        return cls(size, cfg, root=root, rng=rng, lily_seed=lily_seed)
+
+    # ---------------------------------------------------------- what is going on
+
+    @property
+    def phase(self) -> str:
+        return self.night.phase
+
+    @property
+    def party(self) -> bool:
+        return self.party_show.active
+
+    @property
+    def beat_clock(self):
+        return self.party_show.clock
+
+    @property
+    def friend(self) -> str | None:
+        """Who is on the page; None once they are on their way down."""
+        friend = self._friend
+        return friend.name if friend is not None and not friend.leaving else None
+
+    @property
+    def friend_key(self) -> str | None:
+        return self._friend.key if self.friend is not None else None
+
+    def subjects(self) -> list[tuple[str, pygame.Rect]]:
+        """Every figure standing on the page and the rectangle it fills, for tools and tests."""
+        friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
+        out = [(f.name, f.bounds(self._now)) for f in friends]
+        if (ducklings := self.counting.bounds(self._now)) is not None:
+            out.append(("ducklings", ducklings))
+        return out
+
+    def emit(self, cue: Cue) -> None:
+        self._cues.append(cue)
+
+    def drain_cues(self) -> list[Cue]:
+        cues, self._cues = self._cues, []
+        return cues
+
+    # ------------------------------------------------------------------ presses
+
+    def spawn(self, action, now: float) -> None:
+        self._now = now
+        if action.kind in ("hold_start", "hold_end"):
+            self.daisies.hold(action.key, action.kind == "hold_start", now)
+        if action.kind in _NOT_A_PRESS:
+            return
+        self.wake(now)
+        self.daisies.press(action.key, now)
+        if now - self._tap_at >= TAP_EVERY:
+            self._tap_at = now
+            self.emit(Cue("tap", key=action.key, gain=self.night.tap_gain))
+        if self._friend is not None and not self._friend.leaving:
+            self._friend.keep(now)
+        self.counting.keep(now)
+        if self.night.press(action.key, now):
+            return
+        verdict = self._presses.press(action, now)
+        if verdict == "slap":
+            self._slap(now)
+        elif verdict == "act":
+            self._act(action, now)
+
+    def _slap(self, now: float) -> None:
+        if self._friend is not None:
+            self._friend.dip(now)
+        self.counting.dip(now)
+        self.companions.happy(now)
+        self.emit(Cue("thud"))
+
+    def _act(self, action, now: float) -> None:
+        kind, key = action.kind, action.key
+        if (name := cast.friend_for_key(key)) is not None:
+            if self.party and self.party_show.act(name, key, now):
+                return
+            if self._friend is not None and self._friend.name == name:
+                self._friend.repeat(now)
+            elif now - self._subject_at >= SUBJECT_EVERY:
+                self.bring(name, key, now)
+        elif kind == "number":
+            if self.counting.active or now - self._subject_at >= SUBJECT_EVERY:
+                self.counting.press(action.count, key, now)
+        elif kind == "space":
+            if self.companions.hop(now):
+                self.emit(Cue("boing"))
+        elif kind == "enter":
+            self.companions.wave(now)
+        elif kind == "arrow":
+            across, down = action.direction
+            if across:
+                self.companions.lean(across, now)
+            elif down < 0:
+                self.companions.hop(now, SMALL_HOP, 0.35)
+            else:
+                self.companions.duck(now)
+
+    def take_stage(self, now: float) -> None:
+        """Clear the page for a new subject: whoever is there drops, and stops talking."""
+        if self._friend is not None or self.counting.active:
+            self.emit(Cue("hush"))
+        if self._friend is not None:
+            self._friend.leave(now, DROP_SECONDS)
+            self._outgoing.append(self._friend)
+            self._friend = None
+        self.counting.leave(now, DROP_SECONDS)
+        self._subject_at = now
+
+    def bring(self, name: str, key: str, now: float, *, speaks: bool = True, calls: bool = True,
+              sleepy: bool | None = None, met: bool = True) -> Friend:
+        """Bring a friend up. ``met=False`` when no press asked for it, so it is not counted."""
+        self.take_stage(now)
+        self._friend = Friend(
+            name, key, self.art, now, hold=self.night.hold_seconds, emit=self.emit,
+            name_seconds=lambda n: self.name_seconds(n), voice_seconds=lambda n: self.voice_seconds(n),
+            sleepy=self.night.sleepy if sleepy is None else sleepy,
+            speaks=speaks, calls=calls, word=self._show_word)
+        if met:
+            self.last_friend = name
+            if name not in self.friends_met:
+                self.friends_met.append(name)
+            if self.on_animal is not None:
+                self.on_animal(name, now)
+        return self._friend
+
+    # ----------------------------------------------------------------- the loop
+
+    def update(self, dt: float, now: float) -> None:
+        self._now = now
+        if self.last_action_time is None:
+            self.last_action_time = now
+        self.night.update(dt, now)
+        if (self._sleep_timeout > 0 and not self.asleep and not self.party
+                and now - self.last_action_time >= self._sleep_timeout):
+            log.info("screen asleep after %.0fs with no keypresses — any key wakes it",
+                     now - self.last_action_time)
+            self.fall_asleep(now)
+        if self.asleep:
+            return
+        if (action := self._presses.poll(now)) is not None:
+            self._act(action, now)
+        if self.party:
+            self.party_show.update(now)
+        self.counting.update(now)
+        for friend in self._outgoing:
+            friend.update(now)
+        self._outgoing = [f for f in self._outgoing if not f.gone(now)]
+        if self._friend is not None:
+            self._friend.update(now)
+            if self._friend.gone(now):
+                self._friend = None
+        self.companions.update(now)
+        self.daisies.update(now)
+        grade = self.night.grade(now)
+        if grade != self._grade and now - self._graded_at >= REGRADE_EVERY:
+            self._grade, self._graded_at = grade, now
+            self.art.compose(grade)
+
+    def _tone(self, image: pygame.Surface) -> pygame.Surface:
+        return self.art.tone(image, self._grade.figures)
+
+    def draw(self, surface: pygame.Surface) -> None:
+        if self.asleep:
+            surface.fill((0, 0, 0))
+            return
+        now, art, tone = self._now, self.art, self._tone
+        surface.blit(art.page, (0, 0))
+        self._draw_subjects(surface, now)
+        self.daisies.draw(surface, now, tone)
+        word = self.night.word(now) or self.counting.word(now)
+        if word is None and self._friend is not None:
+            word = self._friend.word(now)
+        for sprite, alpha in filter(None, (*(f.word(now) for f in self._outgoing), word)):
+            image = tone(sprite.image)
+            image.set_alpha(round(255 * alpha))
+            surface.blit(image, sprite.rect_at(self.layout.centre_x, self.layout.word_baseline))
+        self.companions.draw(surface, now, tone)
+        self.night.draw_over(surface, now)
+
+    def _draw_subjects(self, surface: pygame.Surface, now: float) -> None:
+        """The friend or the ducklings, with the bank's lip in front of them."""
+        friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
+        areas = [f.bounds(now) for f in friends]
+        if (ducklings := self.counting.bounds(now)) is not None:
+            areas.append(ducklings)
+        if not areas:
+            return
+        art = self.art
+        lip = areas[0].unionall(areas[1:]).clip((0, art.bank_top, self.size[0], art.cover - art.bank_top))
+        source = lip.move(0, -art.bank_top)
+        if lip.h:
+            surface.blit(art.behind, lip, source)
+        for friend in friends:
+            friend.draw(surface, now, self._tone)
+        if ducklings is not None:
+            self.counting.draw(surface, now, self._tone)
+        if lip.h:
+            surface.blit(art.bank, lip, source)
+
+    # ---------------------------------------------------------------- the party
+
+    def start_party(self, now: float, beat_clock=None) -> None:
+        self.party_show.start(now, beat_clock)
+
+    def set_party_clock(self, clock) -> None:
+        self.party_show.set_clock(clock)
+
+    def end_party(self, now: float) -> None:
+        self.party_show.end(now)
+        self.last_action_time = now              # a party is not time spent away
+
+    # ----------------------------------------------------------- sleep and night
+
+    def parent_keys(self, held, now: float) -> None:
+        self.night.parent_keys(held, now)
+
+    def fall_asleep(self, now: float) -> None:
+        """Black screen, empty page behind it."""
+        self.asleep, self._slept_at = True, now
+        self._friend, self._outgoing = None, []
+        self._subject_at = float("-inf")
+        self.counting.clear()
+        self.daisies.clear()
+        self.companions.clear()
+        self._presses.reset()
+
+    def wake(self, now: float) -> bool:
+        """Any raw key. True if the screen was asleep."""
+        self.last_action_time = now
+        if not self.asleep:
+            return False
+        self.asleep = False
+        log.info("screen woken by a keypress")
+        self.night.wake(now, now - self._slept_at)
+        return True
+
+    # ------------------------------------------- asked for by the loop, unused here
+
+    def attract_key(self, name: str) -> None:
+        pass
+
+    def consume_celebration(self) -> bool:
+        return False
+
+    def tracked(self):
+        return iter(())
+
+    def lighting_frame(self):
+        return None
+
+    def note_frame_time(self, seconds: float) -> None:
+        pass
+
+    def close(self) -> None:
+        self._cues.clear()
