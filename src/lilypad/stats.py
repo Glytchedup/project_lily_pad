@@ -57,6 +57,11 @@ class PlayTimeline:
 # Actions that end something rather than start it. A hold or a mash that is
 # *released* (or times out) proves nothing about the child being there.
 _PASSIVE_KINDS = frozenset({"mash_end", "hold_end"})
+# Actions the mapper derives from keys already counted: two keys together, a key
+# kept down, a burst of keys. They show the child is there, but they are not
+# another key press.
+_DERIVED_KINDS = frozenset({"chord", "hold_start", "mash_start"})
+MAX_WAITING = 64          # actions a ComboFilter holds back before it gives up and counts them
 
 
 class PlayStats:
@@ -78,6 +83,7 @@ class PlayStats:
         self._bucket_w = BUCKET_SECONDS
         self._buckets: list[int] = []         # presses per bucket of played time
         self._breaks: list[float] = []        # played offsets of squeezed-out silences
+        self._break_count = 0                 # every break ever noted, kept or not
         self._party_spans: list[list[float]] = []   # [start, end] in played time
 
     # ----------------------------------------------------------------- feed
@@ -111,6 +117,7 @@ class PlayStats:
         if offset <= 0.0 or (self._breaks and self._breaks[-1] >= offset):
             return                             # a lone press leaves no run to split
         self._breaks.append(offset)
+        self._break_count += 1
         if len(self._breaks) > MAX_BREAKS:
             del self._breaks[0]
 
@@ -140,7 +147,9 @@ class PlayStats:
             if len(letter) == 1 and "A" <= letter <= "Z":
                 self._letters.add(letter)
                 self._letter_counts[letter] = self._letter_counts.get(letter, 0) + 1
-        self._note_press(self._tick(t))
+        offset = self._tick(t)
+        if kind not in _DERIVED_KINDS:
+            self._note_press(offset)
 
     def on_animal(self, name: str, t: float) -> None:
         """An animal was summoned (any gait, any key, including F-key dinosaurs)."""
@@ -202,8 +211,22 @@ class PlayStats:
 
     @property
     def presses(self) -> int:
-        """Child inputs counted: keys pressed, holds and mashes started."""
+        """Keys pressed. A chord, a hold or a mash is made of presses already counted."""
         return self._presses
+
+    @property
+    def sittings(self) -> int:
+        """Runs of play with some length to them, over the whole session (the
+        list of breaks is capped; this count is not)."""
+        if not self._played > 0.0:
+            return 0
+        trailing = 1 if self._breaks and self._breaks[-1] >= self._played else 0
+        return self._break_count - trailing + 1
+
+    @property
+    def bucket_seconds(self) -> float:
+        """The finest slice of played time the timeline can tell apart."""
+        return self._bucket_w
 
     @property
     def letter_counts(self) -> dict[str, int]:
@@ -246,3 +269,36 @@ class PlayStats:
             parties=tuple((frac(a), frac(b)) for a, b in self._party_spans),
             longest=longest,
         )
+
+
+class ComboFilter:
+    """Feeds a ``PlayStats``, but keeps the parent's exit gesture out of it.
+
+    Leaving the app means holding the escape combo, and those keys are key
+    presses like any other. An action from a combo key therefore waits here
+    for as long as a combo key is down. If the keys come up again it was the
+    child, or a change of mind, and the actions are counted with the times
+    they happened. If the app exits instead, they are never counted, so a
+    parent who leaves an untouched keyboard is told "no play yet".
+    """
+
+    def __init__(self, stats: PlayStats, combo) -> None:
+        self.stats = stats
+        self.combo = frozenset(combo)
+        self._waiting: list[tuple[object, float]] = []
+
+    def on_action(self, action, t: float) -> None:
+        if getattr(action, "key", "") in self.combo:
+            self._waiting.append((action, t))
+            if len(self._waiting) > MAX_WAITING:       # a key wedged down: do not grow
+                self.stats.on_action(*self._waiting.pop(0))
+        else:
+            self.stats.on_action(action, t)
+
+    def settle(self, held) -> None:
+        """Call once a frame with the keys now down: with no combo key among
+        them, whatever was waiting is the child's and is counted."""
+        if self._waiting and not any(key in held for key in self.combo):
+            waiting, self._waiting = self._waiting, []
+            for action, t in waiting:
+                self.stats.on_action(action, t)

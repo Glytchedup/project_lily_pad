@@ -5,8 +5,10 @@ import math
 
 import pytest
 
-from lilypad.input.mapper import Action, classify
-from lilypad.stats import GAP_SECONDS, PlayStats
+from lilypad.escape import EscapeHatch
+from lilypad.input.base import KeyEvent
+from lilypad.input.mapper import Action, KeyMapper, classify
+from lilypad.stats import GAP_SECONDS, MAX_BREAKS, MAX_BUCKETS, MAX_WAITING, ComboFilter, PlayStats
 
 
 def letter(ch):
@@ -280,3 +282,318 @@ def test_timeline_marks_stay_inside_the_axis_after_a_clock_hiccup():
     tl = s.timeline(3)
     assert tl.total == pytest.approx(30) and sum(tl.presses) == pytest.approx(3)
     assert tl.longest == pytest.approx((0.0, 1.0))
+
+
+# ------------------------------------------------------ presses vs. activity
+
+DERIVED = ("chord", "hold_start", "mash_start")
+
+
+@pytest.mark.parametrize("key", ["a", "5", "SPACE", "LEFT", "ENTER", "LEFTSHIFT", "F7", "NUMLOCK"])
+def test_every_base_key_action_is_one_press(key):
+    s = PlayStats()
+    s.on_action(classify(key), 0)
+    assert s.presses == 1
+
+
+@pytest.mark.parametrize("kind", DERIVED)
+def test_derived_actions_are_activity_but_not_presses(kind):
+    s = PlayStats()
+    s.on_action(letter("a"), 0)
+    for t in (50, 100, 150):                   # each inside the gap only if the last one counted
+        s.on_action(Action(kind=kind, key="A"), t)
+    s.on_action(letter("b"), 200)
+    assert s.presses == 2
+    assert s.time_played == s.longest_streak == 200 and s.sittings == 1
+    tl = s.timeline(4)
+    assert tl.presses == (1.0, 0.0, 0.0, 1.0) and tl.breaks == ()
+
+
+@pytest.mark.parametrize("kind", DERIVED)
+def test_derived_actions_alone_make_time_but_no_presses(kind):
+    s = PlayStats()
+    s.on_action(Action(kind=kind), 0)
+    s.on_action(Action(kind=kind), 30)
+    assert s.presses == 0 and s.time_played == 30 and sum(s.timeline(3).presses) == 0
+
+
+@pytest.mark.parametrize("kind", ["mash_end", "hold_end"])
+def test_passive_actions_do_nothing_at_all(kind):
+    s = PlayStats()
+    s.on_action(Action(kind=kind, key="A"), 0)
+    s.on_action(letter("a"), 10)
+    s.on_action(Action(kind=kind, key="A"), 40)
+    s.on_action(letter("a"), 80)               # 70 s after the last real press
+    assert s.presses == 2 and s.time_played == 0 and s.sittings == 0
+
+
+def test_histogram_presses_sum_to_the_press_count_with_derived_actions_mixed_in():
+    s = PlayStats()
+    mapper = KeyMapper()
+    t = 0.0
+    for i in range(40):                        # pairs struck together and then held
+        for name in ("A", "S"):
+            for action in mapper.feed(KeyEvent(name, True, t)):
+                s.on_action(action, t)
+        for action in mapper.poll_holds(t + 1):
+            s.on_action(action, t + 1)
+        for name in ("A", "S"):
+            for action in mapper.feed(KeyEvent(name, False, t + 2)):
+                s.on_action(action, t + 2)
+        t += 20 if i % 10 else 200
+    assert s.presses == 80
+    assert sum(s.timeline(17).presses) == pytest.approx(80)
+
+
+# ------------------------------------------------------------------ sittings
+
+def _sitting(s, start, length=10):
+    s.on_action(letter("a"), start)
+    s.on_action(letter("a"), start + length)
+
+
+def test_sittings_are_zero_without_measurable_play():
+    s = PlayStats()
+    assert s.sittings == 0
+    for t in (0, 1000, 2000, 3000):            # lone presses only
+        s.on_action(letter("a"), t)
+        assert s.sittings == 0
+    s.on_action(letter("a"), 3000)             # same instant: still no length
+    assert s.sittings == 0
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 7])
+def test_sittings_count_each_run_with_some_length(n):
+    s = PlayStats()
+    for i in range(n):
+        _sitting(s, i * 1000)
+        assert s.sittings == i + 1
+    assert len(s.timeline(1).breaks) == n - 1
+
+
+def test_lone_presses_add_no_sitting_before_between_or_after():
+    s = PlayStats()
+    s.on_action(letter("a"), 0)                # lone, before
+    _sitting(s, 1000)
+    assert s.sittings == 1
+    s.on_action(letter("a"), 2000)             # lone, between
+    assert s.sittings == 1
+    _sitting(s, 3000)
+    assert s.sittings == 2
+    s.on_action(letter("a"), 4000)             # lone, after
+    assert s.sittings == 2
+    s.on_action(letter("a"), 5000)             # and another
+    assert s.sittings == 2
+    s.on_action(letter("a"), 5010)             # which now has length
+    assert s.sittings == 3
+
+
+def test_sittings_are_not_capped_although_the_breaks_are():
+    s = PlayStats()
+    for i in range(300):
+        _sitting(s, i * 1000)
+    assert MAX_BREAKS == 256
+    assert s.sittings == 300 and len(s.timeline(1).breaks) == MAX_BREAKS
+    s.on_action(letter("a"), 400_000)          # a lone press after the cap has been hit
+    assert s.sittings == 300
+
+
+def test_a_party_bridging_a_quiet_stretch_does_not_split_a_sitting():
+    s = PlayStats()
+    s.on_action(letter("a"), 0)
+    s.on_party(10, 200)                        # watched 10..210, nothing pressed
+    s.on_action(letter("a"), 250)
+    assert s.sittings == 1 and s.time_played == 250
+
+
+def test_a_streamed_party_does_not_split_a_sitting():
+    s = PlayStats()
+    s.on_action(letter("a"), 0)
+    s.on_party(10)
+    for t in range(20, 241, 10):
+        s.party_playing(t)
+    s.on_action(letter("a"), 280)
+    assert s.sittings == 1 and s.time_played == 280
+
+
+# ------------------------------------------------------------- bucket width
+
+def test_bucket_seconds_starts_at_five_and_doubles_when_the_histogram_fills():
+    s = PlayStats()
+    assert s.bucket_seconds == 5.0
+    s.on_action(letter("a"), 0)
+    s.on_party(0, MAX_BUCKETS * 5 - 5)         # one long sitting, cheaply
+    s.on_action(letter("a"), MAX_BUCKETS * 5 - 5)
+    assert s.bucket_seconds == 5.0             # last bucket, not yet full
+    s.on_party(MAX_BUCKETS * 5 - 5, 5)
+    s.on_action(letter("a"), MAX_BUCKETS * 5)
+    assert s.bucket_seconds == 10.0
+    assert s.presses == 3 and sum(s.timeline(64).presses) == pytest.approx(3)
+
+
+def test_bucket_seconds_keeps_doubling_and_never_changes_the_press_total():
+    s = PlayStats()
+    for i in range(1000):
+        s.on_action(letter("a"), i * 50.0)     # 49 950 s of play
+    assert s.bucket_seconds == 80.0 > 5.0
+    assert s.presses == 1000 and sum(s.timeline(100).presses) == pytest.approx(1000)
+
+
+# -------------------------------------------------------------- ComboFilter
+
+COMBO = EscapeHatch().combo                    # LEFTSHIFT, RIGHTSHIFT, BACKSPACE
+
+
+class Spy:
+    """Stands in for PlayStats: records exactly what the filter lets through."""
+
+    def __init__(self):
+        self.seen = []
+
+    def on_action(self, action, t):
+        self.seen.append((action, t))
+
+
+class Rig:
+    """A real KeyMapper wired to a ComboFilter the way the main loop wires it."""
+
+    def __init__(self, stats=None, combo=COMBO):
+        self.stats = PlayStats() if stats is None else stats
+        self.play = ComboFilter(self.stats, combo)
+        self.mapper = KeyMapper()
+        self.held = set()
+        self.produced = []
+
+    def _take(self, actions, now):
+        for action in actions:
+            self.produced.append(action)
+            self.play.on_action(action, now)
+
+    def down(self, t, *names):
+        for name in names:
+            self.held.add(name)
+            self._take(self.mapper.feed(KeyEvent(name, True, t)), t)
+        self.frame(t)
+
+    def up(self, t, *names):
+        for name in names:
+            self.held.discard(name)
+            self._take(self.mapper.feed(KeyEvent(name, False, t)), t)
+        self.frame(t)
+
+    def frame(self, now):
+        self._take(self.mapper.poll_holds(now), now)
+        self.play.settle(frozenset(self.held))
+
+
+@pytest.mark.parametrize("apart", [0.05, 1.0])
+def test_leaving_an_untouched_keyboard_records_nothing(apart):
+    rig = Rig()
+    for i, name in enumerate(COMBO):
+        rig.down(10 + i * apart, name)
+    for tenth in range(1, 61):                 # the 5 s hold, never released
+        rig.frame(12 + tenth / 10)
+    kinds = [a.kind for a in rig.produced]
+    assert kinds.count("hold_start") == 3 and ("chord" in kinds) == (apart < 0.15)
+    s = rig.stats
+    assert s.presses == 0 and s.time_played == 0 and s.sittings == 0
+    assert s.longest_streak == 0 and s.timeline(4).total == 0
+
+
+def test_a_tapped_shift_is_counted_at_the_time_it_was_pressed():
+    spy = Spy()
+    rig = Rig(spy)
+    rig.down(3.0, "LEFTSHIFT")
+    assert spy.seen == []                      # waiting while it is down
+    rig.up(3.2, "LEFTSHIFT")
+    assert spy.seen == [(classify("LEFTSHIFT"), 3.0)]
+    rig.frame(3.3)
+    assert len(spy.seen) == 1                  # forwarded once, not again
+
+
+def test_a_tapped_shift_reaches_the_stats():
+    rig = Rig()
+    rig.down(3.0, "LEFTSHIFT")
+    rig.up(3.2, "LEFTSHIFT")
+    rig.down(13.0, "A")
+    assert rig.stats.presses == 2 and rig.stats.time_played == 10
+
+
+def test_other_keys_are_counted_at_once_while_a_combo_key_is_down():
+    spy = Spy()
+    rig = Rig(spy)
+    rig.down(1.0, "LEFTSHIFT")
+    rig.down(2.0, "A")
+    assert spy.seen == [(classify("A"), 2.0)]
+    rig.up(2.1, "A")                           # Shift still down: it keeps waiting
+    assert len(spy.seen) == 1
+    rig.up(2.5, "LEFTSHIFT")
+    released = [(a.kind, a.key, t) for a, t in spy.seen[1:]]
+    assert released == [("special", "LEFTSHIFT", 1.0), ("hold_start", "LEFTSHIFT", 2.0),
+                        ("hold_end", "LEFTSHIFT", 2.5)]
+
+
+def test_waiting_actions_need_every_combo_key_up_and_keep_order_and_times():
+    spy = Spy()
+    rig = Rig(spy)
+    rig.down(1.0, "BACKSPACE")
+    rig.down(2.0, "LEFTSHIFT")
+    rig.down(3.0, "RIGHTSHIFT")
+    rig.up(3.1, "BACKSPACE")
+    rig.up(3.2, "LEFTSHIFT")
+    assert spy.seen == []                      # one combo key is still down
+    rig.up(3.3, "RIGHTSHIFT")
+    bases = [(a.key, t) for a, t in spy.seen if a.kind in ("special",)]
+    assert bases == [("BACKSPACE", 1.0), ("LEFTSHIFT", 2.0), ("RIGHTSHIFT", 3.0)]
+    # Everything combo-keyed arrived, in the order and with the times it was made.
+    assert [a for a, _ in spy.seen] == rig.produced
+    assert [t for _, t in spy.seen] == sorted(t for _, t in spy.seen)
+
+
+def test_an_action_without_a_key_passes_straight_through():
+    spy = Spy()
+    play = ComboFilter(spy, COMBO)
+    bare, start = object(), Action(kind="mash_start")
+    play.on_action(bare, 1.0)
+    play.on_action(start, 2.0)
+    assert spy.seen == [(bare, 1.0), (start, 2.0)]
+
+
+def test_settle_with_nothing_waiting_is_a_no_op():
+    spy = Spy()
+    play = ComboFilter(spy, COMBO)
+    play.settle(frozenset())
+    play.settle(frozenset(COMBO))
+    assert spy.seen == []
+
+
+def test_the_waiting_list_is_bounded_and_overflows_oldest_first():
+    assert MAX_WAITING == 64
+    spy = Spy()
+    play = ComboFilter(spy, COMBO)
+    action = classify("BACKSPACE")
+    for t in range(MAX_WAITING):
+        play.on_action(action, t)
+    assert spy.seen == []
+    for t in range(MAX_WAITING, MAX_WAITING + 3):
+        play.on_action(action, t)
+    assert spy.seen == [(action, 0), (action, 1), (action, 2)]
+    play.settle(frozenset())
+    assert [t for _, t in spy.seen] == list(range(MAX_WAITING + 3))
+
+
+def test_a_custom_two_key_combo_is_the_one_held_back():
+    spy = Spy()
+    rig = Rig(spy, combo=("Q", "P"))
+    rig.down(1.0, "LEFTSHIFT")                 # not part of this combo
+    assert [a.key for a, _ in spy.seen] == ["LEFTSHIFT"]
+    rig.up(1.1, "LEFTSHIFT")
+    spy.seen.clear()
+    rig.down(2.0, "Q")
+    rig.down(3.0, "P")
+    rig.frame(8.0)
+    assert spy.seen == []
+    rig.up(9.0, "Q")
+    assert spy.seen == []                      # P is still down
+    rig.up(9.5, "P")
+    assert [(a.key, t) for a, t in spy.seen if a.kind == "letter"] == [("Q", 2.0), ("P", 3.0)]
