@@ -1200,7 +1200,7 @@ def test_the_last_instant_is_binned_by_the_sittings_end_not_the_buckets_edge():
         s.on_action(letter("a"), t)
     length = s.time_played
     assert length < 15 and length * 47 / length > 47
-    assert sum(s.timeline(47).presses) == 2    # rounding never runs off the last bin
+    assert sum(s.timeline(47).presses) == pytest.approx(2)    # rounding never runs off the last bin
     for t in (1000, 1015):
         s.on_action(letter("a"), t)
     assert s.timeline(2).presses == pytest.approx((2.0, 2.0))

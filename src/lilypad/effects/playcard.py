@@ -527,6 +527,9 @@ def _favourites(page: _Page, counts: dict) -> None:
     peak = max(1, ranked[0][1])
     unit = " time" if peak == 1 else " times"      # said once, on the first row
     room = page.x(RIGHT) - bars_x - strong.size(f"{peak:,}{unit}")[0] - gap
+    if room < h:                                   # a tiny card: the figure alone, kept on the page
+        unit = ""
+        room = page.x(RIGHT) - bars_x - strong.size(f"{peak:,}")[0] - gap
     mask = _disc(d, (255, 255, 255))
     for i, (name, times) in enumerate(ranked):
         top = i == 0                           # gold is the one standing, even in a tie
@@ -698,9 +701,10 @@ class _Ribbon:
         if self.last > self.first:
             self.span = a, b = self.at(self.first, True), self.at(self.last)
             wide = label.size(self.words)[0] + strong.size(self.value)[0]
-            self.inline = b - a >= wide + 2 * page.n(14 + 20)
+            # each part rounds on its own when drawn, so the sum is checked both ways
+            self.inline = b - a >= wide + 2 * max(page.n(14 + 20), page.n(14) + page.n(20))
             if not self.inline:
-                self.valued = b - a >= strong.size(self.value)[0] + 2 * page.n(14 + 8)
+                self.valued = b - a >= strong.size(self.value)[0] + 2 * max(page.n(14 + 8), page.n(14) + page.n(8))
                 said = self.words.strip() if self.valued else self.words + self.value
                 need_px = self.key_wide + page.n(12) + face.size(said)[0] + page.n(6)
                 if right + step + need_px > edge and self.note:
@@ -788,7 +792,7 @@ def _axis(page: _Page, r: _Ribbon) -> None:
         moment = minutes * 60 / r.total
         px = r.at(r.slot(moment), True)
         a, b = r.runs[r._sitting(moment)]
-        wide = label.size(text)[0]
+        wide = typeface.render(label, text, SOFT).get_bounding_rect().w   # the ink: that is what is placed
         left = max(a, min(b - wide, px - wide // 2))     # beside a gap, it keeps to its own side
         at = max(a, min(px - mark // 2, b - mark))
         if named <= at and at + mark <= ended:  # over Start or End it would pass for that word's mark

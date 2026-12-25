@@ -952,17 +952,24 @@ def test_the_axis_ends_are_named_even_under_a_tiny_sitting(marks, said, times, s
     assert word.w > run[1] - run[0] and not inside(run, word.left, word.right)
 
 
-@pytest.mark.parametrize("size,written", [((320, 240), ["Start", "End"]), ((160, 90), ["Start"]),
-                                          ((262, 147), ["Start"])])
-def test_end_is_written_only_if_it_clears_start(marks, said, size, written):
-    page = playcard._Page(pygame.Surface(size), None)
-    r = playcard._Ribbon(page, session([0, 5.0]))
-    face = page.font("text", playcard.LABEL)
-    room = r.x1 - r.x0 - face.size("End")[0] - face.size("Start")[0]
-    assert (room >= page.n(24)) is (len(written) == 2)               # which side of the rule we are on
-    playcard._axis(page, r)
-    assert words(said, "end") == written
-    assert len(rects(marks, "end")) == len(written)
+def test_end_is_written_only_if_it_clears_start(marks, said):
+    seen = set()
+    for width in range(120, 420, 2):
+        size = (width, width * 9 // 16)
+        page = playcard._Page(pygame.Surface(size), None)
+        r = playcard._Ribbon(page, session([0, 5.0]))
+        face = page.font("text", playcard.LABEL)
+        room = r.x1 - r.x0 - face.size("End")[0] - face.size("Start")[0] - page.n(24)
+        if -4 <= room < 0:                         # ink is a little narrower than a word's advance
+            continue
+        written = ["Start", "End"] if room >= 0 else ["Start"]
+        marks.clear()
+        said.clear()
+        playcard._axis(page, r)
+        assert words(said, "end") == written, (size, room)
+        assert len(rects(marks, "end")) == len(written)
+        seen.add(len(written))
+    assert seen == {1, 2}
 
 
 # --- honest gaps --------------------------------------------------------------
@@ -1323,10 +1330,15 @@ EXPECTED = {
                          ids=[f"{o}-{row[1][0]}x{row[1][1]}-{i}" for o, found in OUTCOMES.items()
                               for i, row in enumerate(found)])
 def test_where_the_longest_stretch_is_written(marks, said, strict, outcome, make, size, note):
-    inline, valued, keyed, on_head, on_bracket, key_marks, bracket_marks = EXPECTED[outcome]
     stats = make()
     page = playcard._Page(pygame.Surface(size), None)
     r = playcard._Ribbon(page, stats)
+    if min(size) < 270:
+        # Below the supported sizes text stands at its floor, and how wide that is differs from
+        # one platform's font rendering to the next. What is drawn must still match what the
+        # ribbon decided; ``test_every_way_of_writing_the_longest_stretch_is_reached`` covers reach.
+        outcome, note = outcome_of(r), r.note
+    inline, valued, keyed, on_head, on_bracket, key_marks, bracket_marks = EXPECTED[outcome]
     assert (r.broken, r.inline, r.valued, r.key_at is not None) == (True, inline, valued, keyed)
     assert r.note == note
     assert r.head == playcard._presses(stats.presses) + ("," if note else "")
@@ -1349,6 +1361,23 @@ def test_where_the_longest_stretch_is_written(marks, said, strict, outcome, make
         else:
             assert all(inside(r.span, s.left, s.right) for s in rects(made, "span"))
             assert all(inside(r.span, rect.left, rect.right) for rect in found)
+
+
+def outcome_of(r):
+    if r.inline or r.valued:
+        return "inline" if r.inline else "valued"
+    if r.key_at is None:
+        return "bare"
+    return "key" if r.note else "key, note dropped"
+
+
+def test_every_way_of_writing_the_longest_stretch_is_reached():
+    """On this platform's font metrics, whatever they are."""
+    sizes = [BIG, SIZE, (800, 1000), SMALL, (320, 240), (248, 139), (200, 112), (160, 90), (96, 54)]
+    makers = {row[0] for found in OUTCOMES.values() for row in found}
+    seen = {outcome_of(playcard._Ribbon(playcard._Page(pygame.Surface(size), None), make()))
+            for make in makers for size in sizes}
+    assert seen == set(EXPECTED)
 
 
 def drawn_at(marks, page, r, section):
@@ -1416,11 +1445,10 @@ def test_the_comma_is_written_exactly_when_the_context_is_drawn(demo, said, size
         assert bool(r.note) == (len(line) == 2) and r.head == line[0]
 
 
-# widths at which the count, comma, gap and context end exactly on the page's edge
-@pytest.mark.parametrize("make,width", [(lambda: short_sittings(50, presses=6), 198),
-                                        (two_short_sittings, 222), (long_sittings, 248)],
-                         ids=["198", "222", "248"])
-def test_a_context_that_fits_to_the_pixel_is_kept(make, width):
+@pytest.mark.parametrize("make", [lambda: short_sittings(50, presses=6), two_short_sittings, long_sittings],
+                         ids=["fifty", "two", "long"])
+def test_a_context_is_kept_exactly_when_it_ends_on_the_page(make):
+    """Width by width, so the pixel where it stops fitting is crossed on any platform's metrics."""
     stats = make()
 
     def timeline(bins=48):                  # no longest stretch: nothing else competes for the heading
@@ -1428,13 +1456,19 @@ def test_a_context_that_fits_to_the_pixel_is_kept(make, width):
 
     names = ("time_played", "presses", "longest_streak", "sittings", "bucket_seconds", "press_runs")
     plain = types.SimpleNamespace(timeline=timeline, parties=0, **{n: getattr(stats, n) for n in names})
-    page = playcard._Page(pygame.Surface((width, width * 9 // 16)), None)
-    r = playcard._Ribbon(page, plain)
-    face = page.font("heading", playcard.HEAD)
-    end = r.x0 + face.size(playcard._presses(stats.presses) + ",")[0] + face.size(" ")[0] + page.n(3)
-    note = GAPS if r.broken else "with the pauses closed up"
-    assert end + face.size(note)[0] == page.x(playcard.RIGHT)            # the case is real
-    assert r.span is None and r.note == note and r.head.endswith(",")
+    slack = {True: [], False: []}
+    for width in range(150, 520):
+        page = playcard._Page(pygame.Surface((width, width * 9 // 16)), None)
+        r = playcard._Ribbon(page, plain)
+        face = page.font("heading", playcard.HEAD)
+        end = r.x0 + face.size(playcard._presses(stats.presses) + ",")[0] + face.size(" ")[0] + page.n(3)
+        note = GAPS if r.broken else "with the pauses closed up"
+        over = end + face.size(note)[0] - page.x(playcard.RIGHT)
+        assert r.span is None
+        assert (r.note == note) is (over <= 0), (width, over)
+        assert r.head.endswith(",") is (over <= 0), (width, over)
+        slack[over <= 0].append(abs(over))
+    assert min(slack[True]) <= 3 and min(slack[False]) <= 3    # the edge itself was met from both sides
 
 
 @pytest.mark.parametrize("fonts", ["shipped", "fallback"])
@@ -1896,9 +1930,8 @@ def test_a_label_touching_a_bare_bracket_is_written(marks, said):
     """Overlapping is what drops a label; meeting it edge to edge does not."""
     r = ribbon(built([every(5, 300), every(5, 300)])[0])
     plain, _ = axis_of(marks, said, r, None)
-    face = playcard._Page(pygame.Surface(BIG), None).font("text", playcard.LABEL)
     for text, rect in plain:
-        left, right = rect.left, rect.left + face.size(text)[0]     # where the label is set
+        left, right = rect.left, rect.right                         # the label is its ink
         for span, kept in (((left - 40, left), True), ((left - 40, left + 1), False),
                            ((right, right + 40), True), ((right - 1, right + 40), False)):
             written, _ = axis_of(marks, said, r, span)

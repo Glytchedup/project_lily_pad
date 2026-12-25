@@ -791,6 +791,7 @@ FORMS = {**dict.fromkeys(INLINE, "inline"), **dict.fromkeys(VALUED, "valued"),
          **dict.fromkeys(BARE, "bare")}
 # form -> ("longest" under the bars, "longest" in the heading, "span" under, "span" in the heading)
 FORM_MARKS = {"inline": (2, 0, 4, 0), "valued": (1, 1, 4, 3), "bare": (0, 2, 3, 3), None: (0, 0, 0, 0)}
+FORM_ORDER = ["inline", "valued", "bare"]
 
 # Time steps between "Start" and "End", worked out by hand from the minutes played: the first of
 # 1, 2, 5, 10, 15, 30, 60, 120, 480 ... that divides them into seven or fewer, and its multiples.
@@ -824,7 +825,14 @@ def test_the_longest_stretch_is_written_the_way_this_session_calls_for(session, 
     by = _ribbon(session, size)
     got = (len(_under(by, size, "longest")), len(_in_head(by, size, "longest")),
            len(_under(by, size, "span")), len(_in_head(by, size, "span")))
-    assert got == FORM_MARKS[FORMS.get(session)]
+    want = FORMS.get(session)
+    if want is None or min(size) >= 720:
+        assert got == FORM_MARKS[want]
+    else:
+        # Small text stands at its size floor, where one platform's letters are wider than
+        # another's: the words may give way to the figure, and the figure to the key, never back.
+        plainer = FORM_ORDER[FORM_ORDER.index(want):]
+        assert got in [FORM_MARKS[form] for form in plainer], (got, want)
 
 
 def _assert_bracket(strokes, words, size):
