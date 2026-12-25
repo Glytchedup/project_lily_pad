@@ -107,13 +107,20 @@ class StageLighting(LightingEngine):
         return (*(a + (b - a) * part for a, b in zip(was, colour)),
                 was_strength + (strength - was_strength) * tint_part)
 
-    def _peak(self, cell: tuple[int, int], full, tinted) -> list[float]:
-        """How bright a key pressed just now gets: never less than it already is."""
+    def _peak(self, cell: tuple[int, int], full, tinted, now: float) -> list[float]:
+        """How bright a key pressed just now gets: never less than it already is.
+
+        At goodnight its lift above the resting board shrinks with the fade still to come, so
+        that no key is bright when the screen goes black.
+        """
         if self._phase == "day":
             glow = CORAL
         else:
             glow = [max(value + lift * DIM, coral * DIM, warm + lift * OVER_TINT)
                     for value, lift, coral, warm in zip(full, _PRESS_LIFT, CORAL, tinted)]
+        if self._phase == "goodnight":
+            left = 1.0 - _part(now - self._phase_since, GOODNIGHT_SECONDS)
+            glow = [value + (lit - value) * left for lit, value in zip(glow, full)]
         return [max(pair) for pair in zip(glow, self._sent[cell[0]][cell[1]])]
 
     def render(self, now: float):
@@ -133,7 +140,7 @@ class StageLighting(LightingEngine):
             colour = [value + lift * tint for value, lift in zip(rest, _FRIEND_LIFT)]
             if (glow := self._glows.get(cell)) is not None:
                 if glow[1] is None:
-                    glow[1] = self._peak(cell, full, colour)
+                    glow[1] = self._peak(cell, full, colour, now)
                 left = 1.0 - _part(now - glow[0], PRESS_FADE_SECONDS)
                 # The brighter of the two: a glow and a tint never fade on top of each other.
                 colour = [max(warm, value + (peak - value) * left)

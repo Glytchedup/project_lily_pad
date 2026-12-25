@@ -10,11 +10,12 @@ from lilypad.config import load
 from lilypad.input.mapper import Action
 from lilypad.lighting.keymap import COLS, KEY_MATRIX, ROWS
 from lilypad.lighting.mock import MockLightingBackend
-from lilypad.lighting.stage import CORAL, CREAM, StageLighting
+from lilypad.lighting.stage import CREAM, StageLighting
 from lilypad.stage import runtime
 
 FPS = 30
 STEP = 4                # "a few levels" between two frames sent
+PRESSED = (184, 106, 86)             # the calmed coral of the spec
 
 
 class Stage:
@@ -84,8 +85,7 @@ def test_at_rest_every_key_is_cream_and_stays_so():
 def test_a_press_is_coral_on_the_next_frame_and_gone_after_the_fade():
     board = Board().press("C")
     pressed = board.key("C")
-    assert all(abs(a - b) <= 5 for a, b in zip(pressed, CORAL))
-    assert max(pressed) < 220                               # calm, not full
+    assert all(abs(a - b) <= 5 for a, b in zip(pressed, PRESSED))
     assert colours(board.backend.last_grid) == {CREAM, pressed}      # one key, no ripple
     board.run(0.6)
     assert light(CREAM) < light(board.key("C")) < light(pressed)
@@ -136,7 +136,7 @@ def test_dusk_moves_the_rest_to_a_dim_amber_over_a_minute():
     assert_gentle(board.frames)
 
 
-@pytest.mark.parametrize("phase", ["dusk", "goodnight", "night"])
+@pytest.mark.parametrize("phase", ["dusk", "night"])
 def test_a_press_after_the_day_glows_at_half(phase):
     day = Board().press("C")
     full = light(day.key("C")) - light(day.key("A"))
@@ -167,7 +167,7 @@ def test_pressing_the_friends_own_key_at_dusk_lifts_it(into_dusk):
     after = board.key("C")
     assert all(b >= a for a, b in zip(before, after))
     assert light(after) > light(before) + 10
-    assert light(after) < light(CORAL) + 5
+    assert light(after) < light(PRESSED) + 5
     board.run(2)
     assert_gentle(board.frames, pressed=["C"])
 
@@ -184,10 +184,6 @@ def test_goodnight_fades_everything_off_over_eighteen_seconds():
     board.run(1.5)
     assert colours(board.backend.last_grid) == {(0, 0, 0)}
     assert_gentle(board.frames)
-    board.press("G")
-    assert light(board.key("G")) > 20
-    board.run(1.3)
-    assert colours(board.backend.last_grid) == {(0, 0, 0)}
 
 
 def test_a_key_still_glows_on_the_night_page_and_the_friend_shows():
@@ -196,7 +192,7 @@ def test_a_key_still_glows_on_the_night_page_and_the_friend_shows():
     board.run(3)
     friend, rest = board.key("S"), board.key("A")
     board.press("G")
-    assert light(rest) < light(friend) < light(board.key("G")) < light(CORAL)
+    assert light(rest) < light(friend) < light(board.key("G")) < light(PRESSED)
 
 
 def test_a_new_day_comes_back_to_cream_gently():
@@ -316,12 +312,32 @@ def test_all_through_dusk_the_friends_key_is_above_rest_and_below_a_press(into_d
     assert rest + 10 < friend < fresh - 5
 
 
-def test_a_press_in_the_dark_of_goodnight_is_half_its_day_level():
+@pytest.mark.parametrize("into", [9, 12, 15])
+def test_a_press_at_goodnight_glows_no_brighter_than_the_fade_has_left(into):
     board = Board()
     board.engine.phase = "goodnight"
-    board.run(19)
+    board.run(into)
     board.press("G")
-    assert light(board.key("G")) == pytest.approx(light(CORAL) / 2, abs=4)
+    lift = max(board.key("G")) - max(board.key("A"))
+    assert 0 < lift <= max(PRESSED) / 2 * (1 - into / 18)
+
+
+@pytest.mark.parametrize("at", [15.0, 16.5, 17.0, 17.5, 17.95])
+def test_in_the_last_second_before_the_dark_no_key_is_bright(at):
+    """A slap just before the screen sleeps: no flash, and nothing to cut off."""
+    board = Board()
+    board.engine.phase = "goodnight"
+    board.run(at)
+    for key in "FGHJ":
+        board.lights.key_pressed(key, board.now)
+    start = len(board.frames) - 1
+    board.run(max(1 / FPS, 17.0 - at))
+    last = len(board.frames) - 1
+    board.run(18.0 - max(at, 17.0))
+    assert max(max(colour) for frame in board.frames[last:] for colour in colours(frame)) <= 12
+    board.lights.set_sleep(True)
+    assert max(max(colour) for colour in colours(board.frames[-1])) <= 12
+    assert_gentle(board.frames[start:], pressed="FGHJ")
 
 
 def test_the_friends_key_does_not_jump_when_a_frame_takes_seconds():

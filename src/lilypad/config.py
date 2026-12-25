@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -174,12 +177,24 @@ def _load_stage(data: dict) -> StageConfig:
     combo = _value(data, "stage.goodnight_combo", StageConfig.goodnight_combo)
     if not isinstance(combo, (list, tuple)) or not all(isinstance(k, str) for k in combo):
         raise ValueError(f"stage.goodnight_combo must be a list of key names, got {combo!r}")
+    combo = tuple(k.upper() for k in combo)
     if len(set(combo)) < 2:
         raise ValueError("stage.goodnight_combo needs at least 2 keys: one is too easy to mash")
     return StageConfig(
         light=_choice(data, "stage.light", StageConfig.light, "day", "moon"),
         hold_seconds=hold, word=_flag(data, "stage.word", StageConfig.word),
-        goodnight_combo=tuple(k.upper() for k in combo), **minutes)
+        goodnight_combo=combo, **minutes)
+
+
+def _stage_for(data: dict, mode: str) -> StageConfig:
+    """A bad [stage] value is an error only where the stage is what runs."""
+    try:
+        return _load_stage(data)
+    except ValueError as exc:
+        if mode == "stage":
+            raise
+        log.warning("ignoring [stage], experience.mode is %s: %s", mode, exc)
+        return StageConfig()
 
 
 def load(path: str | Path | None = None) -> Config:
@@ -227,6 +242,8 @@ def load(path: str | Path | None = None) -> Config:
     if lily_move_seconds <= 0:
         raise ValueError(
             f"scene.lily_move_seconds must be positive, got {lily_move_seconds!r}")
+
+    mode = _choice(data, "experience.mode", ExperienceConfig.mode, "stage", "classic")
 
     return Config(
         audio=AudioConfig(
@@ -302,8 +319,6 @@ def load(path: str | Path | None = None) -> Config:
                 0.0, _number(data, "escape.summary_seconds", EscapeConfig.summary_seconds)
             ),
         ),
-        experience=ExperienceConfig(
-            mode=_choice(data, "experience.mode", ExperienceConfig.mode, "stage", "classic"),
-        ),
-        stage=_load_stage(data),
+        experience=ExperienceConfig(mode=mode),
+        stage=_stage_for(data, mode),
     )

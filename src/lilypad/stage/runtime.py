@@ -11,11 +11,14 @@ tools show and time is what runs in the room. A loop does, in this order::
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from ..lighting.stage import StageLighting
 from .engine import StageEngine
 from .sound import StageAudio
+
+log = logging.getLogger(__name__)
 
 
 def is_stage(cfg) -> bool:
@@ -29,10 +32,15 @@ def build_engine(size, cfg, *, root, rng=None, lily_seed=None) -> StageEngine:
 def build_audio(cfg, *, kiosk: bool = False) -> StageAudio:
     a, m = cfg.audio, cfg.music
     installed = Path("/opt/lilypad")
+    # The stage's only music is the party, and it speaks with the packaged narrator only.
+    tunes = "off" if m.tunes == "off" else "reward"
+    if tunes != m.tunes:
+        log.info('stage: music.tunes = "%s" plays as "%s" (the only music is the party)',
+                 m.tunes, tunes)
     return StageAudio(
         installed / "sounds" if kiosk else Path("assets/sounds/generated"),
-        mute=a.mute, volume=a.volume, voice=a.voice, phrases=a.phrases, count_aloud=a.count_aloud,
-        party_show=m.party_show, key_notes=m.key_notes, tunes=m.tunes, tune_volume=m.tune_volume,
+        mute=a.mute, volume=a.volume, voice="narrator", phrases=a.phrases, count_aloud=a.count_aloud,
+        party_show=m.party_show, key_notes=m.key_notes, tunes=tunes, tune_volume=m.tune_volume,
         background_folder=installed / m.background_folder if kiosk else Path(m.background_folder),
         fade_after=m.fade_after, reward_seconds=m.reward_seconds, reward_presses=m.reward_presses,
         reward_window=m.reward_window, reward_rule=m.reward_rule, reward_animals=m.reward_animals,
@@ -67,7 +75,10 @@ def after_spawn(engine, audio, lighting, now: float) -> list:
 def before_update(engine, audio, held, now: float) -> None:
     """``held``: the names of the keys that are down."""
     engine.parent_keys(held, now)
-    audio.party_blocked = engine.night.party_blocked
+    evening = engine.night.party_blocked
+    audio.party_blocked = evening or engine.asleep
+    audio.dark_only = engine.asleep and not evening
+    audio.party_line_pending = engine.party_line_pending
 
 
 def after_update(engine, audio, lighting, now: float) -> list:
