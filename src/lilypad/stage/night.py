@@ -23,7 +23,9 @@ NOTICE_FRAMES = 2             # parties are blocked this long before dusk; see `
 DUSK_SECONDS = 60.0
 DUSK_HOLD = 5.0
 DUSK_LEVEL = 0.72             # how bright the page is once the sun is down
-DIM_FIGURES = 0.8
+#: How bright friends, words and companions are, from day to dusk. Never a bigger step than this.
+FIGURE_LEVELS = (1.0, 0.95, 0.9, 0.85, 0.8)
+FIGURES_AT = (24, 28, 32, 36) # the dusk steps (of GRADE_STEPS) that each take them one level down
 GRADE_STEPS = 60              # dusk changes the light in this many steps
 DAWN_SECONDS = 3.0            # a new day's light comes up over this long
 DAWN_STEPS = 6
@@ -60,7 +62,7 @@ class Night:
         self._engine, self._cfg = engine, cfg
         self._day = PageGrade(night=1.0, disc=MOON) if cfg.light == "moon" else PageGrade()
         self._dusk_end = PageGrade(night=1.0, disc=AMBER, sink=1.0, level=DUSK_LEVEL,
-                                   figures=DIM_FIGURES)
+                                   figures=FIGURE_LEVELS[-1])
         self._combo_since: float | None = None
         self._looked_at = float("-inf")            # when the held keys were last seen
         self._armed = True            # False until the combo's keys have all come up
@@ -106,12 +108,12 @@ class Night:
     def grade(self, now: float) -> PageGrade:
         if self.phase == "day":
             return self._dawning(now)
-        u = 1.0
+        step = GRADE_STEPS
         if self.phase == "dusk":
             through = min(1.0, max(0.0, (now - self._since) / DUSK_SECONDS))
-            u = int(through * GRADE_STEPS) / GRADE_STEPS
-        return _between(self._day, self._dusk_end, u,
-                        figures=self._day.figures if u < 0.5 else DIM_FIGURES)
+            step = int(through * GRADE_STEPS)
+        return _between(self._day, self._dusk_end, step / GRADE_STEPS,
+                        figures=FIGURE_LEVELS[sum(step >= at for at in FIGURES_AT)])
 
     def _dawning(self, now: float) -> PageGrade:
         """The day's light, or on the way up to it just after a new day began."""
@@ -121,9 +123,9 @@ class Night:
         step = int((now - began) * DAWN_STEPS / DAWN_SECONDS + 1e-6)   # 1.4999999 is 1.5
         if step >= DAWN_STEPS:
             return self._day
-        u = step / DAWN_STEPS
-        return _between(dark, self._day, u,
-                        figures=dark.figures if u < 0.5 else self._day.figures)
+        # The figures come back up the levels they went down, one a step.
+        figures = FIGURE_LEVELS[max(0, FIGURE_LEVELS.index(dark.figures) - step)]
+        return _between(dark, self._day, step / DAWN_STEPS, figures=figures)
 
     # ------------------------------------------------------------------- keys
 
@@ -191,8 +193,11 @@ class Night:
         limit = self._cfg.wind_down_minutes * 60.0
         if self._due_at is None and limit > 0 and self._engaged >= limit:
             self._due_at = now
-        # The audio engine hears of ``party_blocked`` a frame late, and the stage of a party
-        # another frame late. Dusk waits both out, so that no party can run on into the night.
+        # The audio asks whether a party may start when it needs to know
+        # (``StageAudio.party_gate``), but the stage can learn of one a frame late: with
+        # ``music.party_show`` off the loop updates the stage before it looks for a party, and a
+        # press held back until ``update`` can start one there. Dusk says it is coming for a few
+        # frames first, so that no party can run on into the night.
         ready = self._dusk_may_begin(now)
         self._notice = self._notice + 1 if ready or self._asked else 0
         if ready and self._notice > NOTICE_FRAMES:

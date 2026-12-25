@@ -475,10 +475,11 @@ def test_the_day_light_crosses_to_a_dim_amber_night_in_steps():
     began = room.now
     grades = [room.night.grade(began + i * STEP) for i in range(round(60 / STEP))]
     assert len(set(grades)) <= 61
-    assert {g.figures for g in grades} == {1.0, 0.8}
+    assert {g.figures for g in grades} == {1.0, 0.95, 0.9, 0.85, 0.8}
     figures = [g.figures for g in grades]
     assert figures == sorted(figures, reverse=True)
-    assert figures.index(0.8) * STEP == pytest.approx(30.0, abs=3.0)
+    assert figures.index(0.95) * STEP == pytest.approx(24.0, abs=1.0)     # the middle fifth
+    assert figures.index(0.8) * STEP == pytest.approx(36.0, abs=1.0)
     assert [g.sink for g in grades] == sorted(g.sink for g in grades)
     end = room.night.grade(began + 61.0)
     assert (end.night, end.disc, end.sink, end.figures) == (1.0, AMBER, 1.0, 0.8)
@@ -755,13 +756,13 @@ def test_a_new_day_dawns_in_six_steps(light, day):
         assert (dark.night, dark.disc, dark.sink, dark.figures) == (1.0, AMBER, 1.0, 0.8)
         assert dark.level == pytest.approx(0.72)
         half = room.night.grade(began + 1.5)
-        assert half.sink == pytest.approx(0.5) and half.figures == 1.0
+        assert half.sink == pytest.approx(0.5) and half.figures == 0.95
         assert half.level == pytest.approx(0.86)
         assert room.night.grade(began + 3.0) == day
         for step in range(6):                     # one value for the whole of each step
             inside = {room.night.grade(began + 0.5 * step + t) for t in (0.001, 0.25, 0.499)}
             assert len(inside) == 1
-            assert inside.pop().figures == (0.8 if step < 3 else 1.0)
+            assert inside.pop().figures == (0.8, 0.85, 0.9, 0.95, 1.0, 1.0)[step]
         assert len({room.night.grade(began + i * 0.01) for i in range(300)}) == 6
         room.run(4.0)
 

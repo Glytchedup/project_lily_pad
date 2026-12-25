@@ -43,6 +43,8 @@ FITS = {
     # The two long necks stand taller, and further down behind the bank, than everyone else.
     "giraffe": Fit(height=0.833, sink=0.12),
     "brachiosaurus": Fit(height=0.741, sink=0.05),
+    # The pig's picture ends in a straight cut above its trotters: deep enough to hide it.
+    "pig": Fit(height=0.67, sink=0.08),
     # Fliers hover above the grass.
     "owl": Fit(sink=-0.04),
     "pterodactyl": Fit(sink=-0.04),

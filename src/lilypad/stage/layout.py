@@ -11,6 +11,8 @@ from ..lighting.keymap import COLS, position
 _ROW_NUDGE = (0.0, 0.18, -0.36, 0.0, 0.36, -0.18)
 #: Grass blades stand well proud of the bank, so the crest is a median over this width.
 _CREST_WINDOW = 0.02
+#: Clear page between a word's lowest ink and the top of an open daisy, in pixels.
+_DAISY_CLEAR = 3
 
 
 class Layout:
@@ -44,6 +46,11 @@ class Layout:
         return round(fraction * self.h)
 
     # ------------------------------------------------------------- the bank
+
+    def lower_daisies(self, word_bottom: int, daisy_rise: int) -> None:
+        """Keep open daisies below the words (``word_bottom``: the row under the lowest ink of
+        any of them). The word stays put; a daisy's stem may run off the bottom of the screen."""
+        self.daisy_foot = max(self.daisy_foot, word_bottom + _DAISY_CLEAR + daisy_rise)
 
     def drawn_crest(self, x: float) -> float:
         """The lip of the code-drawn bank."""

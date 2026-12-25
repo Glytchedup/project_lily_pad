@@ -1,7 +1,7 @@
 """Every picture the stage shows, built once at startup at the size it is shown.
 
 Nothing here decodes or scales on a key press. A friend is held as its ``idle`` picture,
-trimmed to its ink, plus only the patch around the eyes that ``blink`` changes: the whole
+trimmed to its ink, plus only the small patches around the eyes that ``blink`` changes: the whole
 cast then costs about what a third of it would as full frames (the Pi has 1 GB of RAM).
 
 Each part degrades alone and says so once: stage kit -> painted kit -> drawn art.
@@ -43,6 +43,11 @@ DAISY_STEPS = (0.35, 0.70, 1.0)
 DUCKLING_HEIGHTS = (0.17, 0.14, 0.115)   # for up to five, six to eight, nine and ten
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
+#: A blink patch takes ``blink`` this far around what changed, then fades back to ``idle`` over
+#: the feather (both in screen heights), so that the patch has no edge of its own.
+_BLINK_GROW, _BLINK_FEATHER = 0.0037, 0.0037
+_BLINK_EDGE = 8
+_BLINK_SMALLEST = 20 / 1080 ** 2          # changed pixels that are a part of an eye by themselves
 #: Bytes of dimmed copies kept: about nine friends, or every small picture there is. A count
 #: would not do: a row of daisies is nothing, a friend is two megabytes.
 _TONES_BYTES = 24_000_000
@@ -73,11 +78,11 @@ class Sprite:
 
 @dataclass(frozen=True)
 class Hero(Sprite):
-    """One friend, eyes open, with the patch that shuts them."""
+    """One friend, eyes open, with the patches that shut them."""
 
     eye_y: int = 0                               # eye line, from the top of the picture
-    shut: pygame.Surface | None = None
-    shut_rect: pygame.Rect | None = None
+    shut: tuple[tuple[pygame.Rect, pygame.Surface], ...] = ()    # one patch per eye, or for both
+    around: tuple[pygame.Rect, ...] = ()         # the picture outside the patches
 
     def draw(self, surface: pygame.Surface, x: float, y: float, *, eyes_shut: bool,
              floor: int, tone) -> pygame.Rect:
@@ -88,23 +93,19 @@ class Hero(Sprite):
         if shown.h <= 0:
             return pygame.Rect(at.topleft, (0, 0))
         image = tone(self.image)
-        if not eyes_shut or self.shut is None:
+        if not eyes_shut or not self.shut:
             surface.blit(image, at.topleft, shown)
             return pygame.Rect(at.topleft, shown.size)
-        # Around the patch, then the patch: laid over the open eyes it would double the
+        # Around the patches, then the patches: laid over the open eyes one would double the
         # soft edge wherever it reaches the outline.
-        eye = self.shut_rect
-        for part in (pygame.Rect(0, 0, at.w, eye.top),
-                     pygame.Rect(0, eye.top, eye.left, eye.h),
-                     pygame.Rect(eye.right, eye.top, at.w - eye.right, eye.h),
-                     pygame.Rect(0, eye.bottom, at.w, at.h - eye.bottom)):
+        for part in self.around:
             part = part.clip(shown)
             if part.w and part.h:
                 surface.blit(image, (at.x + part.x, at.y + part.y), part)
-        part = eye.clip(shown)
-        if part.w and part.h:
-            surface.blit(tone(self.shut), (at.x + part.x, at.y + part.y),
-                         part.move(-eye.x, -eye.y))
+        for eye, patch in self.shut:
+            part = eye.clip(shown)
+            if part.w and part.h:
+                surface.blit(tone(patch), (at.x + part.x, at.y + part.y), part.move(-eye.x, -eye.y))
         return pygame.Rect(at.topleft, shown.size)
 
 
@@ -192,8 +193,42 @@ def _mix(a, b, u: float) -> tuple[int, int, int]:
     return tuple(round(p + (q - p) * u) for p, q in zip(a, b))
 
 
-def _blink_rect(idle: pygame.Surface, blink: pygame.Surface) -> pygame.Rect | None:
-    """The part of the canvas a blink really changes, compression noise left out."""
+def _around(size: tuple[int, int], holes) -> tuple[pygame.Rect, ...]:
+    """Rectangles that cover a picture of ``size`` except for ``holes``."""
+    parts = [pygame.Rect((0, 0), size)]
+    for hole in holes:
+        out = []
+        for part in parts:
+            cut = part.clip(hole)
+            if not (cut.w and cut.h):
+                out.append(part)
+                continue
+            out += (pygame.Rect(part.x, part.y, part.w, cut.y - part.y),
+                    pygame.Rect(part.x, cut.y, cut.x - part.x, cut.h),
+                    pygame.Rect(cut.right, cut.y, part.right - cut.right, cut.h),
+                    pygame.Rect(part.x, cut.bottom, part.w, part.bottom - cut.bottom))
+        parts = [part for part in out if part.w > 0 and part.h > 0]
+    return tuple(parts)
+
+
+def _grown(mask: pygame.mask.Mask, by: int) -> pygame.mask.Mask:
+    """``mask`` widened by ``by`` pixels all round."""
+    dot = pygame.Surface((2 * by + 1,) * 2, pygame.SRCALPHA)
+    pygame.draw.circle(dot, (255, 255, 255, 255), (by, by), by)
+    out = pygame.mask.Mask(mask.get_size())
+    out.draw(mask.convolve(pygame.mask.from_surface(dot)), (-by, -by))
+    return out
+
+
+def _surface(mask: pygame.mask.Mask) -> pygame.Surface:
+    """255 in all four channels where ``mask`` is set, 0 elsewhere."""
+    return mask.to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
+
+
+def _blink_weight(idle: pygame.Surface, blink: pygame.Surface, grow: int, feather: int,
+                  smallest: int) -> pygame.Surface | None:
+    """How much of ``blink`` to take at each pixel, 0 to 255 in all four channels: all of it
+    where the blink really changes the picture (compression noise left out) and a little around."""
     flat = []
     for frame in (idle, blink):
         plain = pygame.Surface(idle.get_size(), 0, 32)
@@ -203,10 +238,61 @@ def _blink_rect(idle: pygame.Surface, blink: pygame.Surface) -> pygame.Rect | No
     t = _BLINK_DIFFERENCE
     changed = pygame.mask.from_threshold(flat[0], (0, 0, 0), (t, t, t, 255), flat[1])
     changed.invert()
-    rects = [part.get_bounding_rects()[0] for part in changed.connected_components(20)]
-    if not rects:
+    parts = changed.connected_components(smallest)
+    if not parts:
         return None
-    return rects[0].unionall(rects[1:]).inflate(8, 8).clip(idle.get_rect())
+    # Widen and soften only the part of the canvas the eyes are in: the rest costs startup time.
+    boxes = [part.get_bounding_rects()[0] for part in parts]
+    reach = 2 * (grow + feather)
+    crop = boxes[0].unionall(boxes[1:]).inflate(2 * reach, 2 * reach).clip(idle.get_rect())
+    eyes = pygame.mask.Mask(crop.size)
+    for part in parts:
+        eyes.draw(part, (-crop.x, -crop.y))
+    # Specks too small to count on their own are part of the eye when they lie against it.
+    near = _grown(eyes, grow)
+    eyes.draw(near.overlap_mask(changed, (-crop.x, -crop.y)), (0, 0))
+    # An open eye's white and glint can sit close to the lid's colour, ringed by what does differ:
+    # fill what is enclosed, or they stay behind as a ghost.
+    holes = eyes.copy()
+    holes.invert()
+    for hole in holes.connected_components():
+        at = hole.get_bounding_rects()[0]
+        if at.left > 0 and at.top > 0 and at.right < crop.w and at.bottom < crop.h:
+            eyes.draw(hole, (0, 0))
+    soft = pygame.transform.gaussian_blur(_surface(_grown(eyes, grow)), feather)
+    # The blur thins the weight over lashes and tips: what changed is taken whole, whatever it says.
+    soft.blit(_surface(_grown(eyes, max(1, grow // 2))), (0, 0), special_flags=pygame.BLEND_RGBA_MAX)
+    weight = pygame.Surface(idle.get_size(), pygame.SRCALPHA)
+    weight.blit(soft, crop.topleft, special_flags=pygame.BLEND_RGBA_ADD)
+    return weight
+
+
+def _blink_patches(idle: pygame.Surface, blink: pygame.Surface, grow: int, feather: int,
+                   smallest: int) -> tuple[tuple[pygame.Rect, pygame.Surface], ...]:
+    """``(rect, picture)`` per eye: ``idle`` with ``blink`` faded in where the two differ. At a
+    patch's own edge it is ``idle`` to within a level."""
+    weight = _blink_weight(idle, blink, grow, feather, smallest)
+    if weight is None:
+        return ()
+    rects: list[pygame.Rect] = []
+    # Cut where the weight is all but nothing: a few in 255 of a small difference is no edge.
+    for rect in pygame.mask.from_surface(weight, _BLINK_EDGE).get_bounding_rects():
+        while (i := rect.collidelist(rects)) >= 0:
+            rect = rect.union(rects.pop(i))
+        rects.append(rect)
+    out = []
+    for rect in rects:
+        take = weight.subsurface(rect)
+        keep = pygame.Surface(rect.size, pygame.SRCALPHA)
+        keep.fill((255, 255, 255, 255))
+        keep.blit(take, (0, 0), special_flags=pygame.BLEND_RGBA_SUB)
+        patch = _cut(idle, rect)
+        patch.blit(keep, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        shut = _cut(blink, rect)
+        shut.blit(take, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        patch.blit(shut, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        out.append((rect, patch))
+    return tuple(out)
 
 
 class StageArt:
@@ -230,6 +316,9 @@ class StageArt:
         texts = (*(cast.word_for(name) for name in cast.FRIENDS), *cast.NUMBER_WORDS,
                  cast.NIGHT_WORD)
         self._words = {text: self._word(text) for text in texts}
+        # The daisies open clear of the lowest descender, measured on the words as built.
+        layout.lower_daisies(max(w.rect_at(0, layout.word_baseline).bottom for w in self._words.values()),
+                             max(steps[-1].ay for steps in self.daisies))
 
     # -------------------------------------------------------------- the page
 
@@ -428,10 +517,12 @@ class StageArt:
         idle, blink = _scaled(idle, size), _scaled(blink, size)
         ink = _ink(idle).union(_ink(blink))
         idle, blink = _cut(idle, ink), blink.subsurface(ink)
-        eyes = _blink_rect(idle, blink)
+        shut = _blink_patches(idle, blink, max(1, self.layout.px(_BLINK_GROW)),
+                              max(1, self.layout.px(_BLINK_FEATHER)),
+                              max(4, round(_BLINK_SMALLEST * self.layout.h ** 2)))
         return Hero(idle, round(anchor[0] * size[0]) - ink.x, round(anchor[1] * size[1]) - ink.y,
                     eye_y=round(eye_at[1] * size[1]) - ink.y,
-                    shut=None if eyes is None else _cut(blink, eyes), shut_rect=eyes)
+                    shut=shut, around=_around(idle.get_size(), [rect for rect, _ in shut]))
 
     # --------------------------------------------------------- the companions
 
@@ -548,7 +639,8 @@ class StageArt:
         return {
             "page": total((self._plate, self._night_plate, self.page, self.behind, self._bank, self.bank,
                            self._disc.image, self._rim.image)),
-            "friends": total(s for hero in self.heroes.values() for s in (hero.image, hero.shut)),
+            "friends": total(s for hero in self.heroes.values()
+                             for s in (hero.image, *(patch for _, patch in hero.shut))),
             "words": total(s.image for s in self._words.values()),
             "companions": total(s.image for s in (*self.pip.values(), *self.lily.values(), self.pad)),
             "props": total(s.image for s in (*(b for steps in self.daisies for b in steps),
