@@ -43,6 +43,7 @@ lilypad = ["assets/silhouettes/*.svg", "assets/silhouettes/*.md"]
 "lilypad.assets.letters" = ["**/*.webp", "**/*.png", "**/*.toml", "**/*.md"]
 "lilypad.assets.eyes" = ["**/*.webp", "**/*.png", "**/*.toml", "**/*.md"]
 "lilypad.assets.album" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md"]
+"lilypad.assets.fonts" = ["**/*.ttf", "**/*.otf", "**/*.txt", "**/*.toml", "**/*.md"]
 "lilypad.assets.music" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]
 
 [tool.pytest.ini_options]

@@ -138,6 +138,12 @@ def _animal(name: str) -> _Animal:
     return entry
 
 
+def native_frame(name: str, pose: str = "idle") -> pygame.Surface:
+    """The decoded frame at its native size, exactly as held. Read only: scale or copy it, never
+    draw on it (every sprite of this animal is cut from the same surface)."""
+    return _animal(name).frames[pose]
+
+
 def aspect(name: str) -> float:
     w, h = _animal(name).native_size
     return w / h

@@ -6,6 +6,32 @@ pre-1.0, so everything lands under Unreleased until first on-device verification
 
 ## [Unreleased]
 
+### Changed (2026-12-24, the Today's play card, redrawn; exploratory branch `explore/todays-play-redesign`)
+Not yet on the Pi. Checked on the desktop only; the on-device items are in `VERIFY.md`.
+
+- **A page, not a panel.** The parent's exit card is rebuilt from first principles (`effects/playcard.py`). It leads with the time played, set large, which reads on into one sentence ("32 min of play in five sittings, with two parties earned"). The framed panel, the A-Z grid of stickers and the row of four figures are gone.
+- **The play ribbon.** One chart shows every key press along played time: a gap wherever play stopped, a pink tent over each party, and a gold bracket under the longest stretch with its length written in it. A bracket too short for the words keeps the figure and a key on the heading line names it; one too short for the figure leaves both to the key, and no time label is written over it. Each sitting owns its own columns and its own ground line, so a bar, a tent, a time label and the gold always sit on the same side of a gap. A bar is a whole number of key presses from its own sitting, so equal counts draw equal bars, and a tent covers every column its party touched. "Start" and "End" name the two ends of the axis. With more stops than can be drawn as clear gaps (about forty at 1080p) the ribbon closes them up and its heading says so. Marks are labelled where they sit; there is no legend.
+- **Met most often.** Up to four animals ranked by how often they came, with the favourite standing on a ground line beside the list. Gold marks the favourite only, also in a tie; its count carries the unit ("175 times") for the column.
+- **Alphabet shelves.** Two shelves of thirteen: each letter with its animal, in colour once found and in shadow until then; the favourite's letter is underlined.
+- **States with nothing to chart.** "No play yet" shows the title, one sentence and the cast in shadow. Presses that add up to no played time get the count and one mark on a short still line, worded for the case: one press ("and then all was still"), several in one moment ("all at once"), or presses more than a minute apart ("in moments a minute or more apart").
+- **One emphasis rule.** Gold is the one to look at, moonlit blue is context, pink is only ever a party.
+- **A staged entrance.** The page comes up from black, then its parts arrive in reading order over 1.2 s (the ribbon wipes in left to right), and the finished page holds. A card shorter than about 2.6 s skips the staging and fits its fades to the time it has.
+
+### Added (2026-12-24)
+- **Parent-facing typefaces.** Fraunces (headings and figures) and Atkinson Hyperlegible Next (labels and sentences), both SIL OFL 1.1, in `assets/fonts` with a `typeface.py` loader. They are used for text a parent reads; the child's letters keep their own art. A missing kit falls back to the default font.
+- **Play timeline.** `PlayStats` records a bounded timeline (presses over played time, kept sitting by sitting, breaks, party spans, the longest stretch), the press count and per-letter counts, still in memory only.
+- **`tools/art/card_preview.py`.** Renders the card from six seeded demo sessions to PNG, writes a contact sheet of the entrance (`--film`), and plays the real exit card in a window (`--show`).
+- **Layout gate.** Tests place every mark of the card (text, bars, figures) and fail on a collision, a mark outside the safe area or over the painted moon, or a layered card that differs from the same card drawn flat.
+
+### Fixed (2026-12-24)
+- **Exit card timing.** A slow input poll or a slow draw could show one more frame after the deadline; the clock is now read again after each. A stalled or backwards clock costs at most the budget plus one second. A deadline that is not a time shows nothing.
+- **Quit during setup.** The card now checks for a quit before every animal picture and every section, and while its layers are prepared for the display. A poll that fails stops the card instead of being skipped over.
+- **The same card on Linux.** Fonts measure a few pixels differently on Linux, where the Pi runs, than on the Windows dev box. Time labels are now centred by their ink, the favourite's count drops its unit on a card too small to hold it, and the layout tests no longer assume one platform's widths; they pass on both.
+- **The exit combo is not play.** The escape-combo keys held as the app exits are no longer counted (`stats.ComboFilter`), also when a child is pressing other keys at the time. Leaving an untouched keyboard now shows "No play yet"; before, the three keys, their chord and their holds showed as key presses and could add a sitting. A child's press of Shift or Backspace still counts once the key is let go, at the time it was pressed. While such a press is undecided everything after it waits in line (other keys, animals, parties), so the card's record is always in the order things happened and a Shift leaned on during play does not split the sitting.
+- **A key press is one key.** Chords, holds and mashes keep a sitting going but no longer add to the count of key presses.
+- **Many sittings.** The number of sittings is counted directly, so a day with more than 257 of them is no longer under-reported.
+- **Memory during the card.** The staged card lets go of each layer once it has arrived and holds one page while it waits.
+
 ### Added (2026-11-26, boot robustness and remote tools)
 - **EDID pin.** `install.sh` saves the attached monitor's EDID and adds `drm.edid_firmware=`, so a Pi that boots before the monitor wakes still uses the monitor's real mode and has HDMI audio. Verified with a cold boot, monitor unplugged.
 - **Frame dump.** `kill -USR1 <pid>` saves the frame just shown to `/run/lilypad/frame.png` (tmpfs) for a remote look.

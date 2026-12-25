@@ -21,7 +21,7 @@ from . import frame_dump
 from .audio.engine import PHRASE_WINDOW, AudioEngine
 from .effects.animals import ANIMAL_LETTERS, ANIMAL_VOICES
 from .lighting.base import LightingEngine
-from .stats import PlayStats
+from .stats import ComboFilter, PlayStats
 from .summary import run_summary
 
 log = logging.getLogger("lilypad")
@@ -420,8 +420,9 @@ def main(argv: list[str] | None = None) -> int:
     escape = EscapeHatch(combo=cfg.escape.combo,
                          hold_seconds=cfg.escape.hold_seconds)
     stats = PlayStats()
+    play = ComboFilter(stats, cfg.escape.combo)     # the exit gesture is not the child's play
     def animal_shown(name, now):
-        stats.on_animal(name, now)
+        play.on_animal(name, now)
         audio.note_animal(name, now)   # the "animals" reward rule counts these
 
     engine.on_animal = animal_shown
@@ -435,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
 
     def handle(action, now):
-        stats.on_action(action, now)
+        play.on_action(action, now)
         audio.on_action(action)
         engine.spawn(action, now)
         if engine.praise:
@@ -455,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             frame_start = time.perf_counter()
             now = time.monotonic()
             if engine.party:
-                stats.party_playing(now)
+                play.party_playing(now)
 
             events = input_backend.poll()
             if getattr(input_backend, "quit_requested", False):
@@ -487,10 +488,12 @@ def main(argv: list[str] | None = None) -> int:
             # and rate-triggered mash mode exits once tapping slows.
             for action in mapper.poll_holds(now):
                 handle(action, now)
+            play.settle(input_backend.held_keys())
             if engine.consume_celebration():
                 audio.on_celebration()
             if running and escape.update(input_backend.held_keys(), now):
                 log.info("parent escape combo held — exiting cleanly")
+                play.finish(input_backend.held_keys())     # the keys held to leave are not play
                 escaped = True
                 break
 
@@ -503,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             # it says when the party starts; the effect engine says what a
             # party looks like. The party ends when the track does.
             if audio.consume_party_started():
-                stats.on_party(now)
+                play.on_party(now)
                 engine.start_party(now, audio.beat_clock)
             elif engine.party and not audio.party_active:
                 engine.end_party(now)

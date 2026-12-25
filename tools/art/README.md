@@ -60,3 +60,15 @@ Register cut PNGs at the same scale. The shift printed by `splice.py` moves the 
 Blink coordinates are in master pixels. The disc radius is 1.6 times the eye radius. Omit `--eye-r` to measure a dark, isolated iris at the centre. Step replaces the lower 45% and feathers the first 12 pixels of the join. If a stride extends past the trimmed master, the output grows to contain it. The command prints the master's origin in that canvas.
 
 The review sheet shows each PNG on pond navy and mid-grey by default. Pass one `--bg` colour for a single view. The two optional numbers set the sprites per row and the width of each background in pixels. Sprites retain their aspect ratio in both views.
+
+## Preview the Today's play card
+
+`card_preview.py` draws the parent's exit card from six seeded demo sessions (`typical`, `zero`, `first_minute`, `full`, `one_party`, `marathon`), so a change to `src/lilypad/effects/playcard.py` can be looked at without playing for an hour. It needs only pygame and runs offline.
+
+```powershell
+python tools/art/card_preview.py --out work/card --film
+python tools/art/card_preview.py --out work/card typical marathon --size 1280x720 --art traced
+python tools/art/card_preview.py --show typical --seconds 8
+```
+
+Each session is written as `<session>.png`. `--film` adds `<session>_film.png`, twelve frames of the entrance drawn by the app's own staging code. `--show` plays the real exit card in a window for `--seconds`. `--art painted|traced|drawn` picks the animal art, and `--art-dir` points at another asset root for the backdrop and fonts.

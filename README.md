@@ -131,9 +131,10 @@ credited in the `CREDITS.md` beside it under `src/lilypad/assets/`.
   edge; while idle the strip shows the whole collection.
 - **Grand Parade**: find all 26 letters and every animal crosses the pond in a
   parade with Pip riding the brachiosaurus.
-- **Today's play card**: when you leave with the escape combo, a card shows the time
-  played, the letters found, the favourite animal and parties earned. It is kept in
-  memory only, never saved, and it never holds up the exit.
+- **Today's play card**: when you leave with the escape combo, a picture-book page
+  shows how long your child played, a ribbon of every key press with the breaks and
+  parties marked, the animals met most, and the alphabet with each found animal in
+  colour. It is kept in memory only, never saved, and it never holds up the exit.
 
 Prefer the original look? Run with `--config config.legacy.toml` (or copy it over
 `/etc/lilypad/config.toml`): drawn pond, traced animals, robot voice, and the older
@@ -224,7 +225,7 @@ lighting backend that logs LED frames:
 python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 python -m lilypad --dev        # play in a window; same escape combo exits
-pytest                         # 1772 passed, 5 skipped
+pytest                         # 6652 passed, 6 skipped
 python -m lilypad --dev --smoke 6   # 6s automated self-test, exit code 0 = healthy
 ```
 
