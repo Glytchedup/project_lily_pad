@@ -296,8 +296,8 @@ def ribbon(stats):
     return playcard._Ribbon(playcard._Page(pygame.Surface(BIG), None), stats)
 
 
-def bar_columns(monkeypatch, r):
-    """Draw the bars and return [(x, colour)] for each column."""
+def bar_marks(monkeypatch, r):
+    """Draw the bars and return [(x, colour, height)] for each column."""
     colours, out = {}, []
     real_cap, real_blit = playcard._cap, playcard._Page.blit
 
@@ -308,13 +308,18 @@ def bar_columns(monkeypatch, r):
 
     def blit(page, tag, image, topleft, area=None):
         if id(image) in colours:
-            out.append((topleft[0], colours[id(image)][1]))
+            out.append((topleft[0], colours[id(image)][1], r.base - topleft[1]))
         return real_blit(page, tag, image, topleft, area)
 
-    monkeypatch.setattr(playcard, "_cap", cap)
-    monkeypatch.setattr(playcard._Page, "blit", blit)
-    playcard._bars(playcard._Page(pygame.Surface(BIG), None), r)
+    with monkeypatch.context() as patch:
+        patch.setattr(playcard, "_cap", cap)
+        patch.setattr(playcard._Page, "blit", blit)
+        playcard._bars(playcard._Page(pygame.Surface(BIG), None), r)
     return out
+
+
+def bar_columns(monkeypatch, r):
+    return [(x, colour) for x, colour, _ in bar_marks(monkeypatch, r)]
 
 
 @pytest.mark.parametrize("name", [n for n in DEMOS if n != "zero"])
@@ -339,14 +344,10 @@ def test_runs_and_gaps_are_consistent(demo, name):
 @pytest.mark.parametrize("first,second", [((1995, 1.0), (1995, 15.0)), ((1995, 15.0), (1995, 1.0)),
                                           ((600, 1.0), (640, 20.0))])
 def test_no_column_mixes_the_two_sides_of_a_break(first, second):
-    stats = play(first, second)
-    r = ribbon(stats)
+    r = ribbon(play(first, second))
     (edge,) = r.edges
     true = [round(s / step) + 1 for s, step in (first, second)]
-    # one 5 s bucket straddles the break and cannot be unmixed
-    smear = sum(5.0 / step for _, step in (first, second))
-    assert sum(r.values[:edge]) == pytest.approx(true[0], abs=smear)
-    assert sum(r.values[edge:]) == pytest.approx(true[1], abs=smear)
+    assert [sum(r.values[:edge]), sum(r.values[edge:])] == true
 
 
 @pytest.mark.parametrize("lengths", [(200, 500, 300), (600, 200, 100), (100, 200, 700)])
@@ -674,7 +675,7 @@ def test_gold_snaps_to_its_sitting_even_if_the_stretch_is_a_hair_wide():
         lo, hi = line.longest
         return dataclasses.replace(line, longest=(lo - 1e-9, hi + 1e-9))    # rounding, either way
 
-    names = ("time_played", "presses", "parties", "longest_streak", "sittings", "bucket_seconds")
+    names = ("time_played", "presses", "parties", "longest_streak", "sittings", "bucket_seconds", "press_runs")
     hair = types.SimpleNamespace(timeline=timeline, **{n: getattr(stats, n) for n in names})
     r = ribbon(hair)
     assert (r.first, r.last) == (r.bounds[1], r.bounds[2])
@@ -738,12 +739,33 @@ def test_a_party_on_the_last_press_of_a_sitting_keeps_one_column_of_it(marks, si
     assert inside(r.runs[sitting], tent.left, tent.right) and tent.w >= int(r.pitch)
 
 
-@pytest.mark.xfail(strict=True, reason="DEFECT: a party with no watched length, earned on a sitting's "
-                                       "last press, is given to the sitting that follows")
 def test_a_party_of_no_length_stays_with_the_sitting_that_earned_it(marks):
     r = ribbon(session([0, 50, 100, 600, 650, 700], parties=[(100, 0.0)]))
     (tent,) = rects(drawn(marks, r, playcard._bars), "tent")
     assert inside(r.runs[0], tent.left, tent.right)
+
+
+@pytest.mark.parametrize("sitting", [0, 1])
+def test_a_party_of_no_length_on_any_break_belongs_before_it(marks, sitting):
+    """On the last press of a sitting, which is where the next one starts along played time."""
+    stats = built([every(5, 300)] * 3, [(sitting, 300.0, 0.0)])[0]
+    ((start, end),) = stats.timeline(1).parties
+    assert start == end == stats.timeline(1).breaks[sitting]
+    r = ribbon(stats)
+    (tent,) = rects(drawn(marks, r, playcard._bars), "tent")
+    assert inside(r.runs[sitting], tent.left, tent.right) and tent.right == r.runs[sitting][1]
+
+
+# --- party bursts ---------------------------------------------------------------
+
+def test_party_bursts_stay_inside_the_ribbons_ends(marks):
+    """Parties on the first and last instant of a long day: their tents are too short to centre on."""
+    r = ribbon(session(every(5, 3000), parties=[(0, 1.0), (3000, 1.0)]))
+    assert not r.named and len(r.tents) == 2
+    (a, b), (c, d) = r.tents
+    assert (a + b - r.icon) // 2 < r.x0 and (c + d - r.icon) // 2 > r.x1 - r.icon     # both need holding
+    bursts = rects(drawn(marks, r, playcard._callouts), "burst")
+    assert [(x.left, x.right) for x in bursts] == [(r.x0, r.x0 + r.icon), (r.x1 - r.icon, r.x1)]
 
 
 # --- time labels --------------------------------------------------------------
@@ -755,6 +777,19 @@ def labels(marks, said, r):
     return list(zip(words(said, "tick"), found))
 
 
+def ends(marks, said, r):
+    """The axis-end names, as ``{text: rect}``."""
+    said.clear()
+    found = rects(drawn(marks, r, playcard._axis), "end")
+    return dict(zip(words(said, "end"), found))
+
+
+def assert_names_the_axis_ends(named, r):
+    assert list(named) == ["Start", "End"]
+    assert abs(named["Start"].left - r.x0) <= 1 and abs(named["End"].right - r.x1) <= 1
+    assert named["End"].left > named["Start"].right
+
+
 def assert_labels_inside_runs(written, r):
     for text, rect in written:
         assert sum(inside(run, rect.left, rect.right) for run in r.runs) == 1, (text, rect, r.runs)
@@ -762,15 +797,20 @@ def assert_labels_inside_runs(written, r):
 
 def test_no_label_is_written_across_a_gap(marks, said):
     r = ribbon(session([0, 59, 120, 180, 181]))
+    assert_names_the_axis_ends(ends(marks, said, r), r)
     written = labels(marks, said, r)
-    assert written[0][0] == "Start" and len(r.runs) == 2
+    assert len(r.runs) == 2
     assert_labels_inside_runs(written, r)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_labels_keep_to_their_runs_in_seeded_sessions(marks, said, seed):
     r = ribbon(seeded(seed)[0])
-    assert_labels_inside_runs(labels(marks, said, r), r)
+    assert_names_the_axis_ends(ends(marks, said, r), r)
+    written = labels(marks, said, r)
+    assert_labels_inside_runs(written, r)
+    axis = rects(marks, "end")
+    assert not any(rect.colliderect(end) for _, rect in written for end in axis)
     ground = rects(marks, "ground")
     assert [(g.left, g.right) for g in ground] == r.runs
     for tick in rects(marks, "tick mark"):
@@ -779,8 +819,9 @@ def test_labels_keep_to_their_runs_in_seeded_sessions(marks, said, seed):
 
 def test_each_minute_label_sits_over_its_moment_in_the_right_sitting(marks, said):
     r = ribbon(built([every(5, 300), every(5, 300)])[0])
+    assert_names_the_axis_ends(ends(marks, said, r), r)
     written = dict(labels(marks, said, r))
-    assert list(written) == ["Start", "End", "2 min", "4 min", "6 min", "8 min"]
+    assert list(written) == ["2 min", "4 min", "6 min", "8 min"]
     for minutes, i in ((2, 0), (4, 0), (6, 1), (8, 1)):
         left, right = r.runs[i]
         at = left + (minutes * 60 - 300 * i) / 300 * (right - left)
@@ -801,15 +842,30 @@ def test_a_moment_on_a_break_is_labelled_where_the_next_sitting_starts(marks, sa
     assert abs(written["1 min"].left - r.runs[1][0]) <= 3
 
 
-@pytest.mark.parametrize("times,missing,kept", [
-    ([0, 1] + [100 + 5 * i for i in range(200)], "Start", "End"),
-    ([5 * i for i in range(200)] + [2000, 2001], "End", "Start"),
+@pytest.mark.parametrize("times,short", [
+    ([0, 1] + [100 + 5 * i for i in range(200)], 0),
+    ([5 * i for i in range(200)] + [2000, 2001], 1),
 ])
-def test_an_end_label_wider_than_its_sitting_is_left_out(marks, said, times, missing, kept):
+def test_the_axis_ends_are_named_even_under_a_tiny_sitting(marks, said, times, short):
+    """Start and End name the axis, not a sitting, so they may run on under a gap."""
     r = ribbon(session(times))
-    written = labels(marks, said, r)
-    assert kept in dict(written) and missing not in dict(written)
-    assert_labels_inside_runs(written, r)
+    named = ends(marks, said, r)
+    assert_names_the_axis_ends(named, r)
+    word, run = list(named.values())[short], r.runs[short]
+    assert word.w > run[1] - run[0] and not inside(run, word.left, word.right)
+
+
+@pytest.mark.parametrize("size,written", [((320, 240), ["Start", "End"]), ((160, 90), ["Start"]),
+                                          ((262, 147), ["Start"])])
+def test_end_is_written_only_if_it_clears_start(marks, said, size, written):
+    page = playcard._Page(pygame.Surface(size), None)
+    r = playcard._Ribbon(page, session([0, 5.0]))
+    face = page.font("text", playcard.LABEL)
+    room = r.x1 - r.x0 - face.size("End")[0] - face.size("Start")[0]
+    assert (room >= page.n(24)) is (len(written) == 2)               # which side of the rule we are on
+    playcard._axis(page, r)
+    assert words(said, "end") == written
+    assert len(rects(marks, "end")) == len(written)
 
 
 # --- honest gaps --------------------------------------------------------------
@@ -865,21 +921,27 @@ def test_the_sentence_counts_more_sittings_than_the_breaks_kept(said, strict):
 
 # --- columns ------------------------------------------------------------------
 
+def room_for(sittings):
+    """How many 12 px columns a 1920x1080 ribbon holds once its gaps are taken out."""
+    full = playcard.RIGHT - playcard.LEFT
+    gap = min(40, full // 4 // (sittings - 1)) if sittings > 1 else 0
+    return (full - gap * (sittings - 1)) // 12
+
+
 def check_columns(stats):
     r = ribbon(stats)
     drawn_sittings = len(r.bounds) - 1
-    finest = int(stats.time_played / stats.bucket_seconds) + 1
     assert drawn_sittings == len(r.marks) - 1 and r.bins >= drawn_sittings
     assert r.bounds[0] == 0 and r.bounds[-1] == r.bins
     assert all(b > a for a, b in zip(r.bounds, r.bounds[1:]))
-    # every sitting's one column comes before the cap on what the stats can tell apart
-    assert r.bins <= max(drawn_sittings, finest)
+    assert r.bins <= max(drawn_sittings, room_for(drawn_sittings))
+    assert r.thick >= 1 and r.pitch >= r.thick + 1
     assert len(r.values) == r.bins and sum(r.values) == pytest.approx(stats.presses)
     return r
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_columns_are_shared_out_and_add_up_in_seeded_sessions(seed):
+def test_columns_keep_their_rules_in_seeded_sessions(seed):
     stats, lengths, _ = seeded(seed)
     r = check_columns(stats)
     assert len(r.bounds) == len(lengths) + 1
@@ -895,15 +957,16 @@ def test_two_presses_five_seconds_apart_are_two_bars(monkeypatch):
     assert r.bins == 2 and len(bar_columns(monkeypatch, r)) == 2
 
 
-def test_more_sittings_than_the_stats_can_tell_apart_still_get_a_column_each():
+def test_sittings_shorter_than_one_slice_still_get_a_column_each():
     stats = session([k * 300 + j for k in range(12) for j in (0, 1)])
     r = check_columns(stats)
-    assert r.bins == 12 and int(stats.time_played / stats.bucket_seconds) + 1 == 3
+    assert r.bins == 12 and r.values == [2] * 12
 
 
 def test_a_long_sitting_has_no_column_thinner_than_a_bar(monkeypatch):
     r = ribbon(session(every(5, 2000)))
-    assert r.bins == (playcard.RIGHT - playcard.LEFT) // 12 and r.pitch >= 12
+    room = room_for(1)
+    assert room // 2 < r.bins <= room and r.pitch >= 12
     xs = [x for x, _ in bar_columns(monkeypatch, r)]
     assert all(b - a >= r.thick + 1 for a, b in zip(xs, xs[1:]))
 
@@ -915,37 +978,147 @@ def test_no_bar_is_drawn_in_a_gap(monkeypatch, seed):
         assert any(inside(run, x, x + r.thick) for run in r.runs), x
 
 
-# --- _share -------------------------------------------------------------------
+# --- columns: whole presses, sitting by sitting --------------------------------
 
-def check_share(lengths, whole):
-    out = playcard._share(lengths, whole)
-    assert len(out) == len(lengths) and sum(out) == whole and min(out) >= 1
-    total = sum(lengths) or 1.0
-    ideal = [length * whole / total for length in lengths]
-    if min(ideal) >= 1:                                # no floor in the way: within one column
-        assert all(abs(got - want) < 1 for got, want in zip(out, ideal)), (out, ideal)
-    ordered = [got for _, got in sorted(zip(lengths, out))]
-    assert all(b >= a - 1 for a, b in zip(ordered, ordered[1:])), out
-
-
-@pytest.mark.parametrize("lengths,whole", [
-    ([1.0], 1), ([1.0], 135), ([0.0, 0.0, 0.0], 3), ([0.0, 0.0], 9), ([1e9] + [1e-9] * 40, 41),
-    ([1e9] + [1e-9] * 40, 135), ([1000.0] + [1.0] * 20, 25), ([1.0] * 7, 100), ([5.0, 3.0, 2.0], 10),
-])
-def test_share_splits_the_whole_with_at_least_one_each(lengths, whole):
-    check_share(lengths, whole)
+def uneven(seed):
+    """``(stats, presses)``: per sitting, the press times from its own start. Pauses inside a
+    sitting are random; a length ends in .5, so it never falls on a slice boundary."""
+    rng = random.Random(seed)
+    scale = 8 if seed % 3 == 0 else 1                  # long days, where the slices have doubled
+    sittings = []
+    for _ in range(rng.randint(1, 12)):
+        length = rng.randint(3, 900 * scale) + 0.5
+        times, t = [0.0], rng.randint(0, 40)
+        while t < length:
+            times.append(float(t))
+            t += rng.randint(0, 40)
+        sittings.append(times + [length])
+    return built(sittings)[0], sittings
 
 
-def test_share_holds_for_many_random_inputs():
-    rng = random.Random(7)
-    for _ in range(600):
-        lengths = [rng.choice([0.001, 1.0, 10.0, 500.0]) * rng.random() for _ in range(rng.randint(1, 30))]
-        check_share(lengths, len(lengths) + rng.choice([0, 1, rng.randint(0, 200)]))
+def columns_for(sittings, fine, group):
+    return [-(-(int(times[-1] // fine) + 1) // group) for times in sittings]
 
 
-def test_share_gives_the_spare_column_to_the_part_most_owed():
-    assert playcard._share([5.0, 3.0, 2.0], 10) == [5, 3, 2]
-    assert playcard._share([1.0, 2.9], 4) == [1, 3]
+@pytest.mark.parametrize("seed", SEEDS)
+def test_every_column_is_a_whole_number_of_presses_from_its_own_sitting(seed):
+    stats, sittings = uneven(seed)
+    r = ribbon(stats)
+    assert r.broken is (len(sittings) > 1)
+    fine, room = stats.bucket_seconds, room_for(len(sittings))
+    group = next(g for g in range(1, 10 ** 6) if sum(columns_for(sittings, fine, g)) <= room)
+    columns = columns_for(sittings, fine, group)
+    assert r.per == group * fine                       # the smallest group that fits
+    assert [b - a for a, b in zip(r.bounds, r.bounds[1:])] == columns and min(columns) >= 1
+    assert r.bins == sum(columns) <= room
+    assert all(value == int(value) for value in r.values)
+    for i, (times, run) in enumerate(zip(sittings, stats.press_runs(), strict=True)):
+        mine = r.values[r.bounds[i]:r.bounds[i + 1]]
+        assert sum(mine) == sum(run) == len(times), i
+        hits = collections.Counter(int(t // r.per) for t in times)
+        assert mine == [hits[j] for j in range(columns[i])], i
+
+
+def test_sittings_a_whole_number_of_slices_long_keep_their_last_press():
+    """(125 + 145 + 70) s: as floats, one share of the total comes to a hair under its slices."""
+    sittings = [every(5, length) for length in (125, 145, 70)]
+    stats = built(sittings)[0]
+    r = ribbon(stats)
+    assert any(int((b - a) * stats.time_played / 5.0) < len(times) - 1         # the case is real
+               for a, b, times in zip(r.marks, r.marks[1:], sittings))
+    assert [b - a for a, b in zip(r.bounds, r.bounds[1:])] == [26, 30, 15]
+    assert r.values == [1] * 71
+
+
+def test_the_seeded_sessions_reach_grouping_and_doubled_slices():
+    """Or the test above proves less than it says."""
+    ribbons = [(stats, ribbon(stats)) for stats, _ in map(uneven, SEEDS)]
+    groups = {r.per / stats.bucket_seconds for stats, r in ribbons}
+    assert 1 in groups and len(groups) > 2
+    assert {stats.bucket_seconds for stats, _ in ribbons} > {stats_module.BUCKET_SECONDS}
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_moment_sits_so_many_seconds_into_its_own_sitting(seed):
+    stats, _ = uneven(seed)
+    r = ribbon(stats)
+    line = stats.timeline(1)
+    starts = [0.0, *line.breaks]
+    rng = random.Random(seed)
+    moments = sorted([rng.random() for _ in range(200)] + starts + [1.0]
+                     + [max(0.0, b - 1e-6) for b in line.breaks])
+    places = [r.slot(f) for f in moments]
+    for f, place in zip(moments, places):
+        i = sum(1 for b in line.breaks if b <= f)
+        into = (f - starts[i]) * stats.time_played / r.per
+        assert place == pytest.approx(r.bounds[i] + min(r.bounds[i + 1] - r.bounds[i], into), abs=1e-6), f
+    assert all(b >= a - 1e-9 for a, b in zip(places, places[1:]))
+
+
+def test_a_party_watched_after_the_last_press_has_columns_of_its_own():
+    """The sitting is as long as the watching, not as the key presses."""
+    stats = built([[0.0, 7.0], [0.0, 7.0]], [(0, 7.0, 200.5)])[0]
+    r = ribbon(stats)
+    assert stats.bucket_seconds == 5.0 and r.per == 5.0
+    assert r.bounds == [0, 42, 44]                              # 207.5 s and 7 s of play
+    assert r.values == [1, 1] + [0] * 40 + [1, 1]
+
+
+def test_two_presses_five_seconds_apart_are_two_equal_bars(monkeypatch):
+    r = ribbon(session([0, 5.0]))
+    assert r.values == [1, 1] and r.bins == 2
+    heights = [height for _, _, height in bar_marks(monkeypatch, r)]
+    assert len(heights) == 2 and heights[0] == heights[1] == playcard.BAR_MAX
+
+
+def test_bars_of_two_presses_each_side_of_a_break_are_equal(monkeypatch):
+    r = ribbon(session([0, 1.1, 87, 87.02]))
+    assert r.broken and r.values == [2, 2] and r.bounds == [0, 1, 2]
+    heights = [height for _, _, height in bar_marks(monkeypatch, r)]
+    assert len(heights) == 2 and heights[0] == heights[1]
+
+
+def test_a_short_sitting_keeps_its_own_presses():
+    r = ribbon(session([0, 1, 100, 120]))
+    assert [sum(r.values[a:b]) for a, b in zip(r.bounds, r.bounds[1:])] == [2, 2]
+
+
+def test_runs_that_do_not_match_the_breaks_are_not_laid_apart():
+    """Defensive: PlayStats keeps the two aligned, so only a stand-in can break it."""
+    stats = short_sittings(3, presses=5)
+    names = ("time_played", "presses", "parties", "longest_streak", "sittings", "bucket_seconds", "timeline")
+    short = types.SimpleNamespace(press_runs=lambda: stats.press_runs()[:-1],
+                                  **{n: getattr(stats, n) for n in names})
+    r = ribbon(short)
+    assert r.broken is False and r.values == list(stats.timeline(r.bins).presses)
+
+
+def few_slices(monkeypatch):
+    monkeypatch.setattr(stats_module, "MAX_BREAKS", 3)
+    return session([k * 200 + j * 7 for k in range(9) for j in range(k + 2)])
+
+
+@pytest.mark.parametrize("make", [
+    lambda monkeypatch: short_sittings(50, presses=6),       # more gaps than can be seen
+    few_slices,                                              # the stats kept only the newest breaks
+], ids=["too many sittings", "breaks dropped"])
+def test_without_gaps_the_bars_are_the_timeline(monkeypatch, make):
+    stats = make(monkeypatch)
+    r = ribbon(stats)
+    assert r.broken is False and len(r.runs) == 1 and r.gap == 0
+    assert r.bins == min(room_for(1), int(stats.time_played // stats.bucket_seconds) + 1)
+    assert r.values == list(stats.timeline(r.bins).presses)
+    assert sum(r.values) == pytest.approx(stats.presses)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: uneven(5)[0], lambda: seeded(3)[0], lambda: crowded()[0], lambda: short_sittings(30),
+], ids=["uneven", "seeded", "crowded", "thirty"])
+@pytest.mark.parametrize("size", [BIG, SIZE, (800, 1000)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_every_gap_on_a_card_is_the_same_width(size, make):
+    r = playcard._Ribbon(playcard._Page(pygame.Surface(size), None), make())
+    assert r.broken and len(r.runs) > 1
+    assert {b - a for (_, a), (b, _) in zip(r.runs, r.runs[1:])} == {r.gap}
 
 
 # --- longest stretch ----------------------------------------------------------
@@ -1005,6 +1178,77 @@ def test_with_no_room_in_the_heading_the_words_go_beside_the_bracket(marks, said
                for s in rects(made, "span")), (tie, rects(made, "span"))
 
 
+def long_sittings():
+    """Eight sittings of over an hour with twelve parties: a long total, five figures of presses."""
+    stats, t = PlayStats(), 0.0
+    for i in range(8):
+        for k in range(3001):
+            stats.on_action(classify("a"), t + k * 4000 / 3000)
+        stats.on_party(t + 4000)
+        if i < 4:
+            stats.on_party(t + 4000)
+        t += 4500.0
+    return stats
+
+
+def two_short_sittings():
+    return play((10, 5), (10, 5))
+
+
+GAPS = "with a gap wherever play stopped"
+
+
+@pytest.mark.parametrize("make,size,inline,keyed,note", [
+    (lambda: play((600, 3), (100, 3)), BIG, True, False, GAPS),      # in its own bracket
+    (two_short_sittings, BIG, False, True, GAPS),                    # keyed after the whole heading
+    (long_sittings, BIG, False, True, ""),                           # keyed once the context gives way
+    (two_short_sittings, (160, 90), False, False, GAPS),             # beside the bracket
+], ids=["inline", "key", "key, note dropped", "beside"])
+def test_where_the_longest_stretch_is_written(marks, said, strict, make, size, inline, keyed, note):
+    stats = make()
+    r = playcard._Ribbon(playcard._Page(pygame.Surface(size), None), stats)
+    assert (r.broken, r.inline, r.key_at is not None, r.note) == (True, inline, keyed, note)
+    assert r.head == playcard._presses(stats.presses) + ("," if note else "")
+    playcard.build_card(size, stats)
+    heading = words(said, "heading")
+    assert heading[0] == r.head
+    if size == BIG:                                   # smaller cards: see the comma test below
+        assert (GAPS in heading) is bool(note)
+    worded, found = longest_marks(marks, said)
+    assert len(worded) == 1 and len(found) == 2
+    assert all(pygame.Rect((0, 0), size).contains(rect) for rect in found)
+    on_the_heading = [rect.bottom < size[1] / 2 for rect in found]
+    assert on_the_heading == [keyed] * 2
+    if inline:
+        assert all(inside(r.span, rect.left, rect.right) for rect in found)
+    elif not keyed:
+        a, b = r.span
+        assert found[0].left >= b or found[-1].right <= a
+
+
+def heading_line(said, size, stats):
+    """The ribbon's heading as drawn."""
+    page = playcard._Page(pygame.Surface(size), None)
+    r = playcard._Ribbon(page, stats)
+    said.clear()
+    page.heading(r.head, r.note, r.x0, page.y(playcard.RIBBON_HEAD_Y), page.x(playcard.RIGHT) - r.x0)
+    return words(said, "heading")
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_a_comma_is_followed_by_its_context_at_every_supported_size(demo, said, size):
+    for stats in [demo[n] for n in DEMOS if n != "zero"] + [two_short_sittings()]:
+        line = heading_line(said, size, stats)
+        assert not line[0].endswith(",") or len(line) == 2, line
+
+
+@pytest.mark.xfail(strict=True, reason="DEFECT: a card too small for the context still writes the comma "
+                                       "that leads into it")
+def test_a_heading_without_room_for_its_context_has_no_comma(said):
+    (line,) = heading_line(said, (160, 90), two_short_sittings())
+    assert not line.endswith(",")
+
+
 # --- wording ------------------------------------------------------------------
 
 def test_one_press_is_one_bar_on_a_still_line(marks, said, strict):
@@ -1015,14 +1259,22 @@ def test_one_press_is_one_bar_on_a_still_line(marks, said, strict):
     assert words(said, "tick") == [] and "hello" in [layer.name for layer in build.layers]
 
 
-def test_scattered_presses_are_only_counted(marks, said, strict):
-    stats = session([0, 100, 200])
-    assert stats.time_played == 0
+@pytest.mark.parametrize("times,context", [
+    ([0], "and then all was still"),
+    ([0, 0], "too brief to time"),
+    ([0, 100], "too brief to time"),
+    ([0] * 7, "too brief to time"),
+    ([100 * i for i in range(7)], "too brief to time"),
+], ids=["one", "two at once", "two apart", "seven at once", "seven apart"])
+def test_presses_with_no_played_time_are_one_bar_on_a_still_line(marks, said, strict, times, context):
+    stats = session(times)
+    assert stats.time_played == 0 and stats.presses == len(times)
     playcard.build_card(BIG, stats)
-    assert words(said, "sentence") == ["of play, only a press now and then"]
-    assert words(said, "heading")[:2] == ["3 key presses", "each a minute or more from the next"]
-    assert not any(rects(marks, tag) for tag in ("press", "ground", "tick", "tick mark", "tent", "span"))
-    assert words(said, "tick") == []
+    assert words(said, "sentence") == ["of play, a quick hello"]
+    assert words(said, "heading")[:2] == [playcard._presses(len(times)), context]
+    assert len(rects(marks, "press")) == len(rects(marks, "ground")) == 1
+    assert rects(marks, "ground")[0].w == 320
+    assert not any(rects(marks, tag) for tag in ("tick", "tick mark", "end", "tent", "span", "gap"))
 
 
 @pytest.mark.parametrize("met,counts", [
@@ -1050,7 +1302,7 @@ def calls_in_a_build(stats):
 
 def test_a_stop_check_that_raises_at_any_rest_point_ends_the_build_and_logs_once(demo, caplog):
     total = calls_in_a_build(demo["typical"])
-    for bad in range(2, total + 1):              # the first call is build_card's own: see below
+    for bad in range(1, total + 1):
         calls = []
 
         def halt():
@@ -1065,10 +1317,12 @@ def test_a_stop_check_that_raises_at_any_rest_point_ends_the_build_and_logs_once
         assert len([r for r in caplog.records if r.name == playcard.log.name and r.exc_info]) == 1, bad
 
 
-@pytest.mark.xfail(strict=True, raises=ZeroDivisionError,
-                   reason="DEFECT: build_card's first halt() call is bare, so it raises to the caller")
-def test_a_stop_check_that_raises_at_once_also_returns_none(demo):
-    assert playcard.build_card(SMALL, demo["typical"], halt=lambda: 1 / 0) is None
+@pytest.mark.parametrize("entry", [playcard.build_card, playcard.render_card])
+def test_a_stop_check_that_raises_at_once_also_returns_none(demo, monkeypatch, entry):
+    loaded = []
+    monkeypatch.setattr(album, "load_backdrop", lambda *a: loaded.append(a))
+    assert entry(SMALL, demo["typical"], halt=lambda: 1 / 0) is None
+    assert loaded == []
 
 
 @pytest.mark.parametrize("name", ["zero", "marathon", "scattered"])
@@ -1149,31 +1403,72 @@ def test_birds_hover_only_on_the_painted_wing(marks, mode, hovering):
         animal_art.set_art_mode(previous)
 
 
-def test_a_traced_portrait_is_centred_on_the_stencils_eye():
+@pytest.mark.parametrize("mode", ["traced", "drawn"])
+def test_a_side_on_portrait_is_the_front_square_of_the_sprite(mode):
     previous = animal_art._art_mode
-    animal_art.set_art_mode("traced")
+    animal_art.set_art_mode(mode)
     checked = 0
     try:
         for name in ANIMAL_LETTERS.values():
-            stencil = animal_specs.STENCILS.get(name)
-            if stencil is None or animal_art.resolved_mode(name) != "traced":
+            if animal_art.resolved_mode(name) != mode:
                 continue
             frame = animal_art.animal_sprite(name, 256)
             w, h = frame.get_size()
             ink = frame.get_bounding_rect()
-            d, side = 480, min(w, h) * 0.72
-            _, head = playcard._head_plan(name, d)
+            d, side = 480, min(w, h)
+            box, head = playcard._head_plan(name, d)
             k = d / side
-            for eye, size, start, origin, share in (
-                    (stencil.eye_at[0] * w, w, head.x, ink.x, 0.55),
-                    (stencil.eye_at[1] * h, h, head.y, ink.y, 0.42)):
-                left = min(max(0.0, eye - side * share), size - side)      # held inside the frame
-                assert abs(start - (left - origin) * k) <= 1, name
-                assert 0 <= (eye - origin) * k - start <= d, name
+            assert box == (round(ink.w * k), round(ink.h * k)), name
+            assert head == pygame.Rect(round((max(0, w - h) - ink.x) * k), round(-ink.y * k), d, d), name
             checked += 1
     finally:
         animal_art.set_art_mode(previous)
     assert checked >= 20
+
+
+# --- the painting's black edges -------------------------------------------------
+
+def striped(w, h):
+    """Every row its own colour."""
+    surface = pygame.Surface((w, h), 0, 32)
+    for y in range(h):
+        surface.fill((y % 256, y // 256, 77), (0, y, w, 1))
+    return surface
+
+
+def rows(surface):
+    return [tuple(surface.get_at((surface.get_width() - 1, y)))[:3] for y in range(surface.get_height())]
+
+
+@pytest.mark.parametrize("h,trim", [(1080, 6), (720, 4), (2160, 12), (270, 2), (4, 1)])
+def test_the_black_edge_rows_are_mirrored_over(h, trim):
+    card = striped(5, h)
+    want = rows(card)
+    want[:trim] = want[trim:2 * trim][::-1]
+    want[h - trim:] = want[h - 2 * trim:h - trim][::-1]
+    playcard._mend_edges(card)
+    assert rows(card) == want
+
+
+@pytest.mark.parametrize("h", [1, 2, 3])
+def test_a_surface_too_small_to_mirror_is_left_alone(h):
+    card = striped(5, h)
+    before = pixels(card)
+    playcard._mend_edges(card)
+    assert pixels(card) == before
+
+
+def test_a_painted_backdrop_reaches_the_edges_of_the_card(demo, strict, monkeypatch):
+    def framed(source, size):
+        backdrop = pygame.Surface(size, pygame.SRCALPHA)
+        backdrop.fill((0, 0, 0, 255))
+        backdrop.fill((200, 100, 50, 255), (0, 4, size[0], size[1] - 8))     # black strips, 6 rows of 1080
+        return backdrop
+
+    monkeypatch.setattr(album, "load_backdrop", framed)
+    base = playcard.build_card(SIZE, demo["zero"]).base
+    for x, y in ((0, 0), (SIZE[0] - 1, 0), (0, SIZE[1] - 1), (SIZE[0] - 1, SIZE[1] - 1)):
+        assert tuple(base.get_at((x, y))) == (200, 100, 50, 255), (x, y)
 
 
 @pytest.mark.parametrize("name,expected", [

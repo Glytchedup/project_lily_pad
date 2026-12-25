@@ -7,8 +7,9 @@ A. Every mark stays in the safe area, clear of the moon and its glow, and off th
 B. The measurable design rules at 1920x1080: air above the border, block gaps, time labels against
    gaps, the ground line, the two letter shelves, the empty state.
 C. The layered card matches the same drawing made straight onto the page, outside the soft shadow.
-D. The play ribbon: nothing about one sitting is written or drawn over a gap, every tent and gold
-   bracket stands on one sitting, the heading line keeps to the margins, and the gaps are equal.
+D. The play ribbon: nothing about one sitting is written or drawn over a gap, every bar, tent and
+   gold bracket stands on one sitting, party bursts keep within the ribbon, "Start" and "End" sit at
+   the ribbon's two ends, the heading line keeps to the margins, and the gaps are equal.
 
 The RIBBON sessions stress the sitting-by-sitting ribbon. They get A at every size in painted mode,
 B and C at 1920x1080, and D at every size (the heading line also with no kits, for its wider fallback
@@ -23,8 +24,8 @@ mode with the real kits. To stay quick, the rest of the matrix is reduced and le
 * traced art with a kit-less root;
 * rule B outside 1920x1080 painted with kits, and rule C outside that and the six demo sessions (so
   the one-moment card, session one_key, is never compared with a flat drawing);
-* bars (they are not traced): only rule C sees them, and only where a difference passes its limits.
-  The designer's comparison of bar heights with the raw key presses is not ported.
+* bar heights. Bars are not traced; section D records where they are drawn by listening to the
+  drawing calls, but the designer's comparison of their heights with the raw key presses is not ported.
 """
 
 import functools
@@ -57,19 +58,23 @@ FIGURE_MIN = (89, 55)               # a painted shelf figure fills its 90x56 box
 
 # Pairs of mark kinds that are meant to touch.
 TOUCHING = [{"span"}, {"hero"}, {"ground", "tick mark"}, {"shelf", "underline"}, {"footline", "shadow"},
-            {"footline", "figure"}, {"shadow", "figure"}, {"tent", "gap"}, {"gap", "ground"}]
+            {"footline", "figure"}, {"shadow", "figure"}, {"tent", "gap"}, {"gap", "ground"},
+            {"end", "gap"}]           # "Start" and "End" name the axis ends, so they may run under a gap
 
 DEMO = ("typical", "zero", "first_minute", "full", "one_party", "marathon")
 STRESS = ("one_key", "long_names", "many_breaks", "no_animals", "party_first", "last_minute", "dino")
 LIKELY = ("typical", "full", "marathon", "zero", "long_names", "many_breaks")
 RIBBON = ("short_first", "short_last", "party_outlasts", "party_tail", "twelve", "forty", "forty_one",
-          "forty_two", "fifty", "scattered", "single", "two_apart", "eleven_parties", "crowded_heading",
-          "gold_first", "gold_last", "keyed_first", "keyed_last", "beside_right", "beside_left", "one_time", "six_digits")
-NO_TIME = ("zero", "scattered", "single", "one_key")          # no measurable play, so no axis
+          "forty_two", "fifty", "scattered", "single", "one_instant", "two_apart", "eleven_parties", "crowded_heading",
+          "gold_first", "gold_last", "keyed_first", "keyed_last", "beside_right", "beside_left", "one_time", "six_digits",
+          "party_edges")
+NO_TIME = ("zero", "scattered", "single", "one_key", "one_instant")          # no measurable play, so no axis
 OTHER_SIZES = ((1280, 720), (480, 270), (800, 1000), (1024, 768))
 SIZES = (DESIGN, *OTHER_SIZES)
 LEFT, RIGHT = 150, 1770             # the margins the ribbon and its heading keep to
 HEAD_BAND = (455, 505)              # middles of the marks on the ribbon's heading line
+BAR_FOOT = 650                      # where every bar stands, just above its ground line
+LABEL_AIR = 24                      # horizontal air between two labels on the time axis
 BRACKET_TOP = 600                   # "span" marks below this are the bracket; above it, the heading key
 
 
@@ -122,6 +127,7 @@ def _ribbon_sessions():
         "fifty": _presses(_sittings(50)),
         "scattered": _presses([0, 100, 200]),
         "single": _presses([0], animals=()),
+        "one_instant": _presses([5, 5, 5]),
         "two_apart": _presses([0, 5]),
         "eleven_parties": _presses([i * 200 + 150 + j * 3 for i in range(11) for j in range(16)],
                                    parties=[(i * 200, 150) for i in range(11)]),
@@ -131,12 +137,14 @@ def _ribbon_sessions():
         # twelve long sittings: the bracket is short, so the heading carries the words
         "keyed_first": _long_sittings(12, 0, 0, 130),
         "keyed_last": _long_sittings(12, 0, 0, 130, longest=11),
-        # so much to say in the heading that the longest stretch has to be written beside its bracket
+        # a crowded heading: the words about the gaps give way to the longest stretch
         "beside_right": _long_sittings(30, 40, 1, 400),
         "beside_left": _long_sittings(30, 40, 1, 400, longest=29),
         "one_time": _presses([0, 3, 6, 200, 203], animals=(("giraffe", 1), ("owl", 1), ("cow", 1))),
         "six_digits": _presses([i * 4 for i in range(60)],
                                animals=(("stegosaurus", 123456), ("owl", 99999))),
+        # a party of no length on the very first and the very last press of one long sitting
+        "party_edges": _presses([2 * i for i in range(200)], parties=[(0, 0), (398, 0)]),
     }
 
 
@@ -253,14 +261,17 @@ def _assert_whole_card(stats, marks):
     assert {tag: count.get(tag, 0) for tag in expected} == expected
     assert count.get("hero", 0) >= 1
     if stats.time_played > 0:
-        assert count.get("ground", 0) >= 1 and count.get("tick mark", 0) >= 1
-        if count["ground"] < 30:              # thirty sittings are each too narrow for any time label
+        assert count.get("ground", 0) >= 1 and count.get("tick mark", 0) >= 2
+        # "Start" and "End": even the shortest ribbon (240 units) has room for both
+        assert count.get("end", 0) == 2
+        if stats.sittings == 1 and stats.time_played >= 120:    # one long sitting names a time between them
             assert count.get("tick", 0) >= 1
         assert bool(count.get("tent")) == bool(stats.parties)
         assert bool(count.get("longest")) == bool(stats.timeline(1).breaks)
     elif stats.presses:
-        # one press is one bar; several that add up to no time are only counted
-        assert count.get("press", 0) == (1 if stats.presses == 1 else 0)
+        # no length to draw: one mark on one short line, however many presses, and no axis
+        assert (count.get("press", 0), count.get("ground", 0)) == (1, 1)
+        assert not count.keys() & {"end", "tick", "tick mark", "gap", "tent", "span", "longest"}
 
 
 # --------------------------------------------------------------------------
@@ -345,16 +356,9 @@ def test_the_hero_ribbon_and_alphabet_read_as_separate_blocks(session):
 @pytest.mark.parametrize("session", [*DEMO, *STRESS, *RIBBON])
 def test_time_labels_never_straddle_a_gap(session):
     _, by = _rules(session)
-    straddling = [(t, g) for t in by.get("tick", [])      # "Start" is left out of a narrow first sitting
+    straddling = [(t, g) for t in by.get("tick", [])      # "Start" and "End" are tagged "end": see section D
                   for g in by.get("gap", []) if t.left < g.right and t.right > g.left]
     assert not straddling
-
-
-@pytest.mark.parametrize("session", ["typical", "full", "one_party", "marathon", "no_animals", "dino"])
-def test_a_label_closes_the_axis_when_the_last_sitting_has_room_for_it(session):
-    _, by = _rules(session)
-    end = max(r.right for r in by["ground"])
-    assert any(abs(r.right - end) <= 2 for r in by["tick"]), (end, by["tick"])
 
 
 @pytest.mark.parametrize("session", [s for s in (*DEMO, *STRESS, *RIBBON) if s not in ("zero", "no_animals", "single")])
@@ -467,37 +471,16 @@ def _over_a_gap(by, size):
             if r.left < g.right and r.right > g.left]
 
 
-def _ribbon_cells(sessions, sizes, known=()):
-    """One case per session and size; ``known`` maps a case to why it is a strict xfail."""
-    known = dict(known)
-    out = []
-    for session in sessions:
-        for size in sizes:
-            reason = known.get((session, size))
-            marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
-            out.append(pytest.param(session, size, marks=marks, id=f"{session}-{size[0]}x{size[1]}"))
-    return out
+def _ribbon_cells(sessions, sizes):
+    """One case per session and size."""
+    return [pytest.param(session, size, id=f"{session}-{size[0]}x{size[1]}")
+            for session in sessions for size in sizes]
 
 
 ALL_SESSIONS = (*DEMO, *STRESS, *RIBBON)
 AXIS_SESSIONS = tuple(s for s in ALL_SESSIONS if s not in NO_TIME)
 
-# Conflict between playcard's third fallback and these rules: when neither the bracket nor the heading
-# has room, "Longest stretch ..." is written beside the bracket with a gold tie. The tie (a "span"
-# mark) runs into the gap, and the words, below the gap's rect, lie under the neighbouring sittings.
-BESIDE = "the beside-the-bracket fallback runs its gold tie into a gap and its words under other sittings"
-KNOWN_BESIDE = {(session, size): BESIDE for session in ("beside_right", "beside_left") for size in SIZES
-                if size != (480, 270)}          # there the small type still fits the heading
-KNOWN_BESIDE["crowded_heading", (1280, 720)] = BESIDE
-
-# Product defect: a column edge that falls on half a pixel rounds to even on one side of a gap and not
-# on the other (_Ribbon.at), so one gap comes out a pixel wider than the rest (9 and 10 px, 15 and 16).
-UNEVEN = "playcard rounds a half-pixel column edge differently on the two sides of a gap"
-KNOWN_UNEVEN = {(session, (1280, 720)): UNEVEN for session in ("beside_right", "beside_left")}
-KNOWN_UNEVEN["keyed_last", (800, 1000)] = UNEVEN
-
-
-@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES, KNOWN_BESIDE))
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
 def test_nothing_about_one_sitting_reaches_into_a_gap(session, size):
     by = _ribbon(session, size)
     assert by.get("ground")
@@ -507,7 +490,7 @@ def test_nothing_about_one_sitting_reaches_into_a_gap(session, size):
 
 @pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
 def test_time_and_party_labels_never_reach_into_a_gap(session, size):
-    """The part of the rule above that also holds for the sessions with words beside the bracket."""
+    """The labels' part of the rule above, so a gold mark that fails there cannot hide a label."""
     over = [o for o in _over_a_gap(_ribbon(session, size), size) if o[0] in ("tick", "party")]
     assert not over, over[:6]
 
@@ -521,7 +504,7 @@ def test_every_tent_stands_on_one_sitting(session, size):
     assert not loose, (loose, by["ground"])
 
 
-@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES, KNOWN_BESIDE))
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
 def test_every_gold_mark_under_the_bars_stands_on_one_sitting(session, size):
     by = _ribbon(session, size)
     loose = [r for r in _bracket(by, size) if not _on_one_ground(r, by["ground"])]
@@ -560,6 +543,17 @@ def test_a_party_earned_as_a_sitting_ends_stays_on_that_side_of_the_gap(size):
     assert len(by["tent"]) == 1 and len(by["gap"]) == 1
     tent = by["tent"][0]
     assert tent.w > 0 and tent.right <= by["gap"][0].left, (tent, by["gap"])
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_a_party_of_no_length_on_a_break_belongs_to_the_sitting_before_it(size):
+    _use_art("painted")
+    stats = _presses([0, 10, 20, 30, 40] + [200 + 2 * i for i in range(70)], parties=[(40, 0)])
+    _, marks, complaints = _traced(lambda: playcard.build_card(size, stats))
+    assert not complaints, complaints
+    by = _by_tag(marks)
+    assert len(by["tent"]) == 1 and len(by["gap"]) == 1
+    assert by["tent"][0].w > 0 and by["tent"][0].right <= by["gap"][0].left, (by["tent"], by["gap"])
 
 
 # --- the heading line -------------------------------------------------------
@@ -601,7 +595,7 @@ def test_the_heading_line_holds_with_the_wider_fallback_fonts(session, size, kit
 # How many gaps each session must show at 1920x1080, counted by hand from its presses.
 GAPS = {"short_first": 1, "short_last": 1, "party_outlasts": 1, "party_tail": 1, "twelve": 11, "forty": 39,
         "forty_one": 40, "forty_two": 0, "fifty": 0, "two_apart": 0, "eleven_parties": 0,
-        "crowded_heading": 11, "gold_first": 5, "gold_last": 5, "keyed_first": 11, "keyed_last": 11, "beside_right": 29, "beside_left": 29,
+        "crowded_heading": 11, "party_edges": 0, "gold_first": 5, "gold_last": 5, "keyed_first": 11, "keyed_last": 11, "beside_right": 29, "beside_left": 29,
         "one_time": 1, "six_digits": 0, "typical": None, "many_breaks": 0}
 
 
@@ -614,7 +608,7 @@ def test_the_full_size_card_draws_a_visible_gap_for_each_break(session):
     assert all(g.w >= 8 for g in gaps), gaps
 
 
-@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES, KNOWN_UNEVEN))
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
 def test_the_gaps_on_one_card_are_equally_wide_and_part_the_ground(session, size):
     by = _ribbon(session, size)
     gaps = sorted(by.get("gap", []), key=lambda r: r.x)
@@ -625,3 +619,131 @@ def test_the_gaps_on_one_card_are_equally_wide_and_part_the_ground(session, size
         assert [(a.right, b.left) for a, b in zip(ground, ground[1:])] == [(g.left, g.right) for g in gaps]
     else:
         assert len(ground) == 1 or all(a.right <= b.left for a, b in zip(ground, ground[1:]))
+
+
+# --- the two ends of the axis -----------------------------------------------
+
+def _assert_axis_ends(by, size):
+    """"Start" is flush with the left end of the ribbon and "End" with its right end; both keep the
+    air from each other, and from every time between them, that the times keep from one another."""
+    ground = sorted(by["ground"], key=lambda r: r.x)
+    ends = sorted(by.get("end", []), key=lambda r: r.x)
+    assert len(ends) == 2, ends
+    assert ends[0].left == ground[0].left, (ends[0], ground[0])
+    assert ends[1].right == ground[-1].right, (ends[1], ground[-1])
+    air = max(1, round(LABEL_AIR * _scale(size)[0]))
+    labels = sorted([*ends, *by.get("tick", [])], key=lambda r: r.x)
+    crowded = [(a, b) for a, b in zip(labels, labels[1:]) if b.left - a.right < air]
+    assert not crowded, (air, crowded)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_start_and_end_stand_at_the_two_ends_of_the_ribbon(session, size):
+    _assert_axis_ends(_ribbon(session, size), size)
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("session", ["typical", "marathon", "first_minute", "short_first", "short_last",
+                                     "twelve", "forty_one", "one_time"])
+def test_start_and_end_hold_with_the_wider_fallback_fonts(session, size, kitless):
+    by = _ribbon(session, size, "painted", kitless)
+    _assert_axis_ends(by, size)
+    assert not _over_a_gap(by, size)
+
+
+@pytest.mark.parametrize("minutes", [29, 59])
+def test_a_time_label_that_would_crowd_start_is_left_out(minutes):
+    """One long sitting ahead of 33 short ones, on the smallest card: the first time would fit its
+    sitting, but stand closer to "Start" than two labels may."""
+    _use_art("painted")
+    long_s = minutes * 60
+    times = [long_s * i / (long_s // 5 + 1) for i in range(long_s // 5 + 2)]
+    times += [long_s + 600 + k * 603 + j * 3 for k in range(33) for j in range(2)]
+    _, marks, complaints = _traced(lambda: playcard.build_card((480, 270), _presses(times)))
+    assert not complaints, complaints
+    _assert_axis_ends(_by_tag(marks), (480, 270))
+
+
+# --- the party bursts -------------------------------------------------------
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_party_bursts_stay_within_the_ends_of_the_ribbon(session, size):
+    by = _ribbon(session, size)
+    left = min(g.left for g in by["ground"])
+    right = max(g.right for g in by["ground"])
+    low, high = HEAD_BAND                    # the burst beside the heading's party total is not on the ribbon
+    loose = [b for b in by.get("burst", [])
+             if not low <= _design_y(b, size) <= high and (b.left < left or b.right > right)]
+    assert not loose, (left, right, loose)
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_a_party_at_either_end_of_the_ribbon_still_gets_its_burst(size):
+    by = _ribbon("party_edges", size)
+    bursts = sorted((b for b in by["burst"] if _design_y(b, size) > HEAD_BAND[1]), key=lambda r: r.x)
+    ground = by["ground"][0]
+    assert [bursts[0].left, bursts[-1].right] == [ground.left, ground.right] and len(bursts) == 2, bursts
+
+
+# --- the bars ---------------------------------------------------------------
+
+@functools.cache
+def _bar_rects(session, size):
+    """Every bar on the card, and the card's marks. Bars are not traced, so this listens to what
+    ``_bars`` draws untagged: a rounded cap (a cut from a larger image) and the body under it."""
+    _use_art("painted")
+    drawn = []
+    original = playcard._bars
+
+    def listening(page, ribbon):
+        blit, fill = page.blit, page.fill
+
+        def spy_blit(tag, image, topleft, area=None):
+            if tag is None and area is not None:
+                drawn.append(pygame.Rect(topleft, area.size))
+            blit(tag, image, topleft, area)
+
+        def spy_fill(tag, colour, rect):
+            if tag is None:
+                drawn.append(pygame.Rect(rect))
+            fill(tag, colour, rect)
+
+        page.blit, page.fill = spy_blit, spy_fill
+        try:
+            original(page, ribbon)
+        finally:
+            del page.blit, page.fill
+
+    playcard._bars = listening
+    try:
+        _, marks, complaints = _traced(lambda: playcard.build_card(size, _sessions()[session]))
+    finally:
+        playcard._bars = original
+    assert not complaints, complaints
+    columns = {}
+    for piece in drawn:
+        columns[piece.x] = columns[piece.x].union(piece) if piece.x in columns else piece
+    return list(columns.values()), _by_tag(marks)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_every_bar_stands_on_one_ground_line_and_none_crosses_a_gap(session, size):
+    bars, by = _bar_rects(session, size)
+    assert bars                                    # the rules below would pass on an empty list
+    k, _, oy = _scale(size)
+    foot = round(oy + BAR_FOOT * k)
+    assert {bar.bottom for bar in bars} == {foot}
+    assert all(0 < g.top - foot <= max(1, round(3 * k)) for g in by["ground"]), (foot, by["ground"])
+    loose = [bar for bar in bars if sum(_on_one_ground(bar, [g]) for g in by["ground"]) != 1]
+    assert not loose, (loose[:6], by["ground"])
+    crossing = [(bar, g) for bar in bars for g in by.get("gap", [])
+                if bar.left < g.right and bar.right > g.left]
+    assert not crossing, crossing[:6]
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("session", ["twelve", "forty_one", "gold_first", "keyed_last"])
+def test_every_sitting_on_a_card_with_gaps_has_bars_of_its_own(session, size):
+    bars, by = _bar_rects(session, size)
+    bare = [g for g in by["ground"] if not any(_on_one_ground(bar, [g]) for bar in bars)]
+    assert not bare, bare
