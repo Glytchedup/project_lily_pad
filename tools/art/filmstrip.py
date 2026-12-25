@@ -8,17 +8,24 @@ audio engine on a virtual 60 fps clock, then writes:
                     effects), the sounds that would have played, and the time
                     the screen took to settle after the last press
 
-Scenarios: one:KEY, repeat:KEY, hold:KEY, mash, tour, idle. KEY is an evdev key
-name without KEY_ (C, 3, SPACE, ENTER, F8, LEFT).
+Scenarios: one:KEY, repeat:KEY, hold:KEY, pair:KEY:KEY (the second 0.7 s after the
+first), mash, tour, idle. KEY is an evdev key name without KEY_ (C, 3, SPACE, ENTER,
+F8, LEFT).
+
+--mode picks the classic pond or the stage, whatever the config says. In stage mode the
+JSON also has every cue with its time, who was on the page in each frame and how tall,
+and when the page was first empty again.
 
     python tools/art/filmstrip.py --out work/strips one:C repeat:C mash tour
     python tools/art/filmstrip.py --out work/legacy --config config.legacy.toml one:C
+    python tools/art/filmstrip.py --out work/stage --mode stage one:C pair:C:D mash
 
 It runs headless and offline, and never opens a window.
 """
 
 import argparse
 from collections import Counter
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -56,6 +63,12 @@ def script_for(name):
         return events, (0.3, 1.0, 1.7, 2.4, 3.1, 4.5, 6.5, 9.5)
     if kind == "hold":
         return _tap(key, 0.0, held=3.0), (0.1, 0.5, 1.0, 2.0, 3.0, 3.5, 5.0, 8.0)
+    if kind == "pair":
+        first, _, second = key.partition(":")
+        if not second:
+            raise ValueError(f"pair needs two keys: {name}")
+        return (_tap(first, 0.0) + _tap(second, 0.7),
+                (0.05, 0.6, 0.72, 0.8, 1.0, 1.5, 3.0, 9.0))
     if kind == "mash":
         events = []
         for i, slap in enumerate(_SLAPS):
@@ -69,6 +82,12 @@ def script_for(name):
     if kind == "idle":
         return [], (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0)
     raise ValueError(f"Unknown scenario: {name}")
+
+
+def shots_for(name, staged):
+    """Capture times; the stage gets one more, late enough to show the page at rest again."""
+    _, shots = script_for(name)
+    return (*shots, 8.0) if staged and name.startswith("one:") else shots
 
 
 def build_audio(app, cfg, log):
@@ -127,25 +146,59 @@ def live_effects(eng):
     return dict(sorted(counts.items()))
 
 
+def stage_frame(eng, size):
+    """Who is on the page now and how much of the screen each one fills."""
+    w, h = size
+    lip = eng.layout.crest()
+    return {
+        "friend": eng.friend, "daisies": len(eng.daisies),
+        "subjects": [{"name": who, "height": round(box.h / h, 3), "centre_x": round(box.centerx / w, 3),
+                      "top": round(box.top / h, 3), "visible": round(max(0, min(box.bottom, lip) - box.top) / h, 3)}
+                     for who, box in eng.subjects()],
+    }
+
+
 def run_scenario(pygame, np, app, cfg, name, size, out, root):
     from lilypad.effects.engine import EffectEngine
     from lilypad.input.base import KeyEvent
     from lilypad.input.mapper import KeyMapper
+    from lilypad.stage import runtime
 
-    events, shots = script_for(name)
+    staged = runtime.is_stage(cfg)
+    events, shots = script_for(name)[0], shots_for(name, staged)
+    cues, shown, emptied = [], [], None
     sounds = []
     surface = pygame.display.get_surface()
     surface.fill((0, 0, 0))
-    eng = EffectEngine.from_config(size, cfg, rng=random.Random(SEED), lily_seed=SEED, root=root)
-    audio = build_audio(app, cfg, sounds)
+    if staged:
+        eng = runtime.build_engine(size, cfg, root=root, rng=random.Random(SEED))
+        audio = runtime.build_audio(cfg)
+        runtime.connect(eng, audio)
+    else:
+        eng = EffectEngine.from_config(size, cfg, rng=random.Random(SEED), lily_seed=SEED, root=root)
+        audio = build_audio(app, cfg, sounds)
+    held = set()
     mapper = KeyMapper(chord_window=cfg.effects.chord_window)
-    eng.on_animal = lambda animal, now: audio.note_animal(animal, now)
+
+    def on_animal(animal, now):
+        shown.append({"t": round(now - WARMUP, 3), "name": animal})
+        audio.note_animal(animal, now)
+
+    def heard(played, now):
+        cues.extend({"t": round(now - WARMUP, 3), **{k: v for k, v in dataclasses.asdict(c).items()
+                                                      if k == "kind" or v != type(c).__dataclass_fields__[k].default}}
+                    for c in played)
+
+    eng.on_animal = on_animal
     if getattr(eng, "storybook", None) is not None:
         eng.storybook.on_show.append(audio.storybook_shown)
 
     def handle(action, now):
         audio.on_action(action)
         eng.spawn(action, now)
+        if staged:
+            heard(runtime.after_spawn(eng, audio, None, now), now)
+            return
         if eng.praise:
             audio.narrate(eng.praise, now)
             eng.praise = None
@@ -153,6 +206,7 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
     def step(now, due):
         audio.now = now
         for _, key, pressed in due:
+            (held.add if pressed else held.discard)(key)
             if pressed:
                 woke = eng.wake(now)
                 eng.attract_key(key)
@@ -166,6 +220,8 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
             handle(action, now)
         if eng.consume_celebration():
             audio.on_celebration()
+        if staged:
+            runtime.before_update(eng, audio, held, now)
         if not cfg.music.party_show:
             eng.update(1 / FPS, now)
             audio.set_idle(eng.attract is not None)
@@ -179,6 +235,8 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
         if cfg.music.party_show:
             eng.update(1 / FPS, now)
             audio.set_idle(eng.attract is not None)
+        if staged:
+            heard(runtime.after_update(eng, audio, None, now), now)
         eng.draw(surface)
         if not eng.asleep:
             app._draw_party_meter(surface, audio.reward_progress)
@@ -208,6 +266,11 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
                 rest = now_px
             motion.append(float(changed(now_px, previous).mean()) if previous is not None else 0.0)
             previous = now_px
+            if staged and tick >= last_press:
+                if eng.subjects():
+                    emptied = None
+                elif emptied is None:
+                    emptied = (tick - last_press) / FPS
             if tick in shot_ticks:
                 luma = now_px @ np.array((0.2126, 0.7152, 0.0722))
                 new = changed(now_px, rest) if rest is not None else np.zeros(luma.shape, bool)
@@ -225,6 +288,7 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
                     "luma_mean": round(float(luma.mean()), 1),
                     "luma_p95": round(float(np.percentile(luma, 95)), 1),
                     "live": live_effects(eng),
+                    **({"stage": stage_frame(eng, size)} if staged else {}),
                 })
     finally:
         if hasattr(eng, "close"):
@@ -249,6 +313,9 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
         "frames": [{k: v for k, v in f.items() if k != "image"} for f in frames],
         "sounds": [dict(s, t=round(s["t"] - WARMUP, 3)) for s in sounds if s["t"] >= WARMUP - 0.05],
     }
+    if staged:
+        report.update(mode="stage", cues=cues, friends_shown=shown,
+                      page_empty_seconds_after_last_press=None if emptied is None else round(emptied, 2))
     stem = name.replace(":", "-")
     (out / (stem + ".json")).write_text(json.dumps(report, indent=1), encoding="utf-8")
     sheet(pygame, frames, size, out / (stem + ".png"), report)
@@ -294,9 +361,12 @@ def run(args):
     from lilypad.effects import animal_art, animals, critter, glow, letters
     from lilypad.effects.assets import asset_root
     from lilypad.effects.layout import layout_for
+    from lilypad.stage import runtime
 
     path = args.config.resolve() if args.config else src.parent / "config.toml"
     cfg = config.load(path)
+    if args.mode:
+        cfg = dataclasses.replace(cfg, experience=dataclasses.replace(cfg.experience, mode=args.mode))
     try:
         cfg._source = path.name
     except (AttributeError, TypeError):
@@ -310,25 +380,28 @@ def run(args):
         root = asset_root(kiosk=False)
         animal_art.set_art_mode(cfg.effects.animal_art, root=root)
         critter.set_pip_art(cfg.effects.pip_art, root=root)
-        letters.set_letter_art(cfg.effects.animal_art, root=root)
-        letters.set_eye_art(cfg.effects.animal_art, root=root)
-        glow.set_fx_style(cfg.effects.fx_style, root=root)
-        animals.prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
-                        layout=layout_for(cfg.scene.world))
+        if not runtime.is_stage(cfg):
+            letters.set_letter_art(cfg.effects.animal_art, root=root)
+            letters.set_eye_art(cfg.effects.animal_art, root=root)
+            glow.set_fx_style(cfg.effects.fx_style, root=root)
+            animals.prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
+                            layout=layout_for(cfg.scene.world))
         for name in args.scenario:
             report = run_scenario(pygame, np, app, cfg, name, size, args.out, root)
             settle = report["settle_seconds_after_last_press"]
             print(f"{name}: settles {'never' if settle is None else f'{settle:g}s'}, "
-                  f"peak motion {report['peak_motion_pct']:g}%, {len(report['sounds'])} sounds")
+                  f"peak motion {report['peak_motion_pct']:g}%, "
+                  f"{len(report['cues'] if 'cues' in report else report['sounds'])} sounds")
     finally:
         pygame.quit()
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("scenario", nargs="+", help="one:KEY repeat:KEY hold:KEY mash tour idle")
+    p.add_argument("scenario", nargs="+", help="one:KEY repeat:KEY hold:KEY pair:KEY:KEY mash tour idle")
     p.add_argument("--src", type=Path, default=ROOT / "src")
     p.add_argument("--config", type=Path)
+    p.add_argument("--mode", choices=("classic", "stage"), help="instead of the config's own")
     p.add_argument("--size", default="1280x720")
     p.add_argument("--out", type=Path, default=Path("work/strips"))
     p.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)
