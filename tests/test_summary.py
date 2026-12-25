@@ -1,6 +1,9 @@
 """The exit-path summary card: must always come back, quickly, and never raise."""
 
+import gc
+import logging
 import time
+import weakref
 
 import pygame
 import pytest
@@ -432,14 +435,17 @@ def test_staging_bakes_every_layer_once_and_then_only_blits_the_page(screen):
     staging = summary._Staging.prepare(build, staged=True)
     assert staging.baked == 0 and len(staging.layers) == 3
     staging.open(8.0, 1 / 30)
-    for t in (0.0, 0.2, 0.45, 0.7, 0.95, 1.21):
+    for t in (0.0, 0.2, 0.45, 0.7, 0.95):
         staging.draw(screen, t, 8.0 - t)
+        for layer in staging.layers[staging.baked:]:
+            assert layer.surface.get_alpha() == 255          # blending left switched on
+    staging.draw(screen, 1.21, 8.0 - 1.21)
     assert staging.baked == 3
     assert pixels(screen) == pixels(build.final()) == pixels(staging.page)
-    placed = []
-    for layer in staging.layers:
-        assert layer.surface.get_alpha() == 255              # blending left switched on
-    staging.layers = tuple(placed)                           # nothing left that could move
+    # Once a layer is part of the page its own pixels are let go, and so is the
+    # surface the moving frames were composed on: a held card keeps one page.
+    assert all(layer.surface is None for layer in staging.layers)
+    assert staging._scratch is None
     staging.draw(screen, 3.0, 5.0)
     assert pixels(screen) == pixels(build.final())
 
@@ -660,3 +666,302 @@ def test_staging_is_part_of_the_real_card(screen):
         staging.draw(screen, t, 8.0 - t)
     assert staging.baked == len(build.layers)
     assert pixels(screen) == pixels(build.final())
+
+
+# --- a poll that cannot answer, and the latch ---------------------------------
+
+def errors(caplog):
+    return [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def one_poll_error(caplog):
+    records = errors(caplog)
+    assert len(records) == 1, [r.getMessage() for r in records]
+    assert "poll" in records[0].getMessage() and records[0].exc_info[0] is Boom
+
+
+def test_a_poll_that_fails_at_once_builds_and_draws_nothing(screen, drawn_art, monkeypatch, caplog):
+    built, polls = [], []
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: built.append(1) or staged_build())
+
+    def poll():
+        polls.append(1)
+        raise Boom("grab died")
+
+    clock = FakeClock()
+    assert call(screen, busy_stats(), clock, poll=poll) is None
+    assert built == [] and drawn_art == [] and len(polls) == 1 and clock.t == 1000.0
+    one_poll_error(caplog)
+
+
+def test_a_poll_that_fails_during_the_build_stops_the_build(screen, drawn_art, monkeypatch, caplog):
+    pictures, late, results = [], [], []
+    real_creature, real_build = playcard._creature, summary.build_card
+    monkeypatch.setattr(playcard, "_creature",
+                        lambda *a, **k: pictures.append(a[0]) or real_creature(*a, **k))
+    monkeypatch.setattr(summary, "build_card",
+                        lambda *a: results.append(real_build(*a)) or results[-1])
+
+    def poll():
+        if pictures:
+            late.append(1)
+            raise Boom("grab died mid-build")
+        return False
+
+    clock = FakeClock()
+    call(screen, busy_stats(), clock, poll=poll)
+    assert results == [None]                     # the build gave up ...
+    assert len(pictures) == 1 and len(late) == 1  # ... at the next check, and never asked again
+    assert drawn_art == [] and clock.t == 1000.0
+    one_poll_error(caplog)
+
+
+@pytest.mark.parametrize("deadline_in,nth", [(8.0, 1), (8.0, 7), (8.0, 90), (1.0, 7)])
+def test_a_poll_that_fails_on_a_frame_ends_the_card_right_there(screen, drawn_art, monkeypatch,
+                                                                caplog, deadline_in, nth):
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: staged_build())
+    in_loop, draws, after = [], [], []
+    real_draw, real_prepare = summary._Staging.draw, summary._Staging.prepare
+    monkeypatch.setattr(summary._Staging, "draw",
+                        lambda self, *a: draws.append(1) or real_draw(self, *a))
+    monkeypatch.setattr(summary._Staging, "prepare",
+                        lambda *a: (real_prepare(*a), in_loop.append(0))[0])
+    clock = FakeClock()
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        clock.sleep(seconds)
+
+    def poll():
+        if not in_loop:
+            return False
+        assert not after, "polled again after it had failed"
+        in_loop[0] += 1
+        if in_loop[0] == nth:
+            after.append((len(draws), len(drawn_art), len(slept), clock.t))
+            raise Boom("grab died")
+        return False
+
+    summary.run_summary(screen, None, clock.t + deadline_in, poll, clock, sleep=sleep)
+    assert after == [(len(draws), len(drawn_art), len(slept), clock.t)]
+    assert len(draws) == len(drawn_art) == nth - 1
+    one_poll_error(caplog)
+
+
+@pytest.mark.parametrize("cause", ["truthy", "failed", "deadline"])
+def test_once_halt_has_said_stop_poll_is_never_asked_again(screen, drawn_art, monkeypatch, cause):
+    """The build here carries on regardless and hands back a card: a stop that was
+    said once must still hold, even though poll (or the clock) has changed its mind."""
+    clock = FakeClock()
+    state = {"stop": False}
+    polls, answers = [], []
+
+    def poll():
+        polls.append(1)
+        if not state.pop("stop", False):
+            return False
+        if cause == "failed":
+            raise Boom("once")
+        return True
+
+    def build(size, stats, root, halt):
+        start = clock.t
+        answers.append(halt())
+        if cause == "deadline":
+            clock.t = start + 60.0
+        else:
+            state["stop"] = True
+        answers.append(halt())
+        asked = len(polls)
+        clock.t = start                          # even a clock stepped back cannot reopen it
+        answers.extend(halt() for _ in range(4))
+        assert len(polls) == asked
+        return staged_build()
+
+    monkeypatch.setattr(summary, "build_card", build)
+    summary.run_summary(screen, None, clock.t + 8.0, poll, clock, sleep=clock.sleep)
+    assert answers == [False] + [True] * 5
+    assert drawn_art == [] and len(polls) == (2 if cause == "deadline" else 3)
+
+
+@pytest.mark.parametrize("late_poll", [False, True])
+def test_a_deadline_reached_inside_halt_stops_it(screen, drawn_art, monkeypatch, late_poll):
+    """Past the deadline poll is not even called; a poll that itself runs past it
+    counts as stop."""
+    clock = FakeClock()
+    polls, answers = [], []
+
+    def poll():
+        polls.append(1)
+        if late_poll and len(polls) == 2:
+            clock.t += 60.0
+        return False
+
+    def build(size, stats, root, halt):
+        if not late_poll:
+            clock.t += 60.0
+        answers.append(halt())
+        return staged_build()
+
+    monkeypatch.setattr(summary, "build_card", build)
+    call(screen, None, clock, poll=poll)
+    assert answers == [True] and len(polls) == (2 if late_poll else 1) and drawn_art == []
+
+
+# --- what the card holds on to ------------------------------------------------
+
+def stagings(monkeypatch):
+    made = []
+    real = summary._Staging.prepare
+
+    def prepare(*args):
+        made.append(real(*args))
+        return made[-1]
+
+    monkeypatch.setattr(summary._Staging, "prepare", prepare)
+    return made
+
+
+def test_after_the_entrance_only_the_page_is_held(screen, monkeypatch):
+    reference = staged_build().final()
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: staged_build())
+    made = stagings(monkeypatch)
+    clock = FakeClock()
+    start, checked = clock.t, []
+
+    def sleep(seconds):
+        if summary.ENTRANCE_SECONDS + 0.1 <= clock.t - start <= 7.0:
+            staging = made[0]
+            assert all(layer.surface is None for layer in staging.layers)
+            assert staging._scratch is None
+            assert pixels(staging.page) == pixels(screen) == pixels(reference)
+            checked.append(1)
+        clock.sleep(seconds)
+
+    failures = []
+    monkeypatch.setattr(summary.log, "exception", lambda *a, **k: failures.append(a))
+    summary.run_summary(screen, None, start + 8.0, lambda: False, clock, sleep=sleep)
+    assert len(checked) > 100 and failures == []
+
+
+def test_the_frame_for_composing_is_made_once_and_reused(screen):
+    staging = summary._Staging.prepare(staged_build(), staged=True)
+    staging.open(8.0, 1 / 30)
+    staging.draw(screen, 0.15, 7.8)                          # fading in, hero moving
+    first = staging._scratch
+    assert first is not None and first is not staging.page
+    staging.draw(screen, 0.2, 7.8)
+    assert staging._scratch is first
+
+
+def faded(surface, fade):
+    """``surface`` at ``fade`` of full strength over black."""
+    out = pygame.Surface(surface.get_size())
+    copy = surface.copy()
+    copy.set_alpha(round(255 * max(0.0, min(1.0, fade))))
+    out.blit(copy, (0, 0))
+    return pixels(out)
+
+
+def test_a_fade_out_that_starts_mid_entrance_ends_on_black(screen):
+    build = staged_build()
+    staging = summary._Staging.prepare(build, staged=True)
+    reference = summary._Staging.prepare(staged_build(), staged=True)
+    unfaded = pygame.Surface(SIZE)
+    staging.open(8.0, 0.0)
+    reference.open(8.0, 0.0)
+    ticks = [i / 60 for i in range(100)]                     # 0 .. 1.65 s
+    assert any(0.6 < t < 1.0 for t in ticks)
+    for t in ticks:
+        remaining = 8.0 if t < 0.6 else max(0.0, summary.FADE_OUT - (t - 0.6))
+        if t < summary.FADE_IN:
+            continue                                         # the fade-in is pinned elsewhere
+        reference.draw(unfaded, t, 8.0)
+        staging.draw(screen, t, remaining)
+        assert pixels(screen) == faded(unfaded, remaining / summary.FADE_OUT), t
+    staging.draw(screen, 2.0, 0.0)
+    assert pixels(screen) == bytes(len(pixels(screen)))      # black
+    assert staging.baked == 3 and all(layer.surface is None for layer in staging.layers)
+    assert pixels(staging.page) == pixels(build.final())
+
+
+def test_an_earlier_time_after_everything_is_baked_still_shows_the_finished_page(screen):
+    build = staged_build()
+    staging = summary._Staging.prepare(build, staged=True)
+    staging.open(8.0, 1 / 30)
+    staging.draw(screen, 1.5, 6.5)
+    assert staging.baked == 3
+    for t in (1.0, 0.5, summary.FADE_IN):                    # the clock stepped back
+        screen.fill((9, 9, 9))
+        staging.draw(screen, t, 6.5)
+        assert pixels(screen) == pixels(build.final())
+    for t in (0.1, 0.0, -5.0):                               # back inside the fade: dimmed, whole
+        staging.draw(screen, t, 6.5)
+        assert pixels(screen) == faded(build.final(), (t + 1 / 30) / summary.FADE_IN)
+    assert pixels(staging.page) == pixels(build.final()) and staging.baked == 3
+
+
+@pytest.mark.parametrize("deadline_in", [0.5, 2.0, summary.STAGED_MIN - 0.05])
+def test_an_unstaged_card_is_whole_from_the_first_frame_and_holds_no_layers(screen, monkeypatch,
+                                                                           deadline_in):
+    made = stagings(monkeypatch)
+    build = staged_build()
+    frames = frames_of(build, monkeypatch, screen, deadline_in=deadline_in)
+    staging = made[0]
+    assert staging.layers == () and staging.baked == 0 and staging._scratch is None
+    assert pixels(staging.page) == pixels(build.final())
+    fade_in = min(summary.FADE_IN, deadline_in / 4)
+    assert frames[0][1] == faded(build.final(), (1 / summary.FPS) / fade_in)
+
+
+def test_a_card_with_just_enough_time_is_staged(screen, monkeypatch):
+    made = stagings(monkeypatch)
+    frames_of(staged_build(), monkeypatch, screen, deadline_in=summary.STAGED_MIN + 0.05)
+    assert len(made[0].layers) == 3
+
+
+def test_staging_is_decided_by_the_time_left_after_the_build(screen, monkeypatch):
+    made = stagings(monkeypatch)
+    clock = FakeClock()
+
+    def build(*args):
+        clock.t += 8.0 - summary.STAGED_MIN + 0.5            # a slow build ate the time
+        return staged_build()
+
+    monkeypatch.setattr(summary, "build_card", build)
+    call(screen, None, clock)
+    assert made[0].layers == ()
+
+
+@pytest.mark.parametrize("deadline_in", [2.0, 8.0])          # unstaged and staged
+def test_the_build_is_let_go_once_the_card_is_on_screen(screen, monkeypatch, deadline_in):
+    refs = []
+
+    def build(*args):
+        card = staged_build()
+        refs.extend(weakref.ref(o) for o in (card, card.base, *card.layers,
+                                             *(layer.surface for layer in card.layers)))
+        return card
+
+    monkeypatch.setattr(summary, "build_card", build)
+    clock = FakeClock()
+    alive = []
+
+    def sleep(seconds):
+        if len(alive) < 3:
+            gc.collect()
+            alive.append(sum(ref() is not None for ref in refs))
+        clock.sleep(seconds)
+
+    summary.run_summary(screen, None, clock.t + deadline_in, lambda: False, clock, sleep=sleep)
+    assert len(refs) == 8 and alive == [0, 0, 0]
+
+
+def test_a_stop_raised_as_the_build_finishes_skips_the_conversion(screen, drawn_art, monkeypatch):
+    """Converting a full-screen base is work too: a stop by then does not start it."""
+    made = stagings(monkeypatch)
+    flag = []
+    monkeypatch.setattr(summary, "build_card", lambda *a: flag.append(1) or staged_build())
+    call(screen, None, FakeClock(), poll=lambda: bool(flag))
+    assert flag == [1] and made == [] and drawn_art == []

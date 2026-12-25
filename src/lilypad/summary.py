@@ -138,6 +138,7 @@ class _Staging:
         while self.baked < len(layers) and t >= layers[self.baked].end:
             arrived = layers[self.baked]
             self.page.blit(arrived.surface, arrived.pos)
+            arrived.surface = None      # it is part of the page now: let its pixels go
             self.baked += 1
         moving = [layer for layer in layers[self.baked:] if t > layer.start or t >= layer.end]
         fade = 1.0
@@ -146,6 +147,8 @@ class _Staging:
         if self.fade_out > 0:
             fade = min(fade, remaining / self.fade_out)
         if fade >= 1.0:
+            if self.baked == len(layers):
+                self._scratch = None    # nothing left to compose: only the page is kept
             screen.blit(self.page, (0, 0))
             for layer in moving:
                 layer.place(screen, t)
@@ -181,7 +184,12 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
 
         def halt() -> bool:
             nonlocal halted
-            halted = halted or clock() >= deadline or bool(poll()) or clock() >= deadline
+            if not halted:
+                try:
+                    halted = clock() >= deadline or bool(poll()) or clock() >= deadline
+                except Exception:       # a poll that cannot answer: leave, do not carry on blind
+                    log.exception("summary card: the poll failed; continuing to exit")
+                    halted = True
             return halted
 
         if halt():
@@ -190,6 +198,7 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
         if build is None or halt():
             return
         staging = _Staging.prepare(build, deadline - clock() >= STAGED_MIN, halt)
+        del build                       # the staging holds its own copies: free the build's
         if staging is None:
             return
         # Two bounds besides the deadline, so a clock that stalls or runs backwards
@@ -200,7 +209,7 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
         slept = 0.0
         shown = None                    # the entrance is timed from the first frame drawn
         for _ in range(max_frames):
-            if clock() >= deadline or poll():
+            if halt():
                 return
             now = clock()               # read again: poll may have been slow
             if now >= deadline or slept >= budget + STALL_GRACE:
