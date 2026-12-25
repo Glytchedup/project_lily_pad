@@ -1,5 +1,6 @@
 """The dance party: who comes on when, what is heard, and Pip, Lily and the daisies on the beat."""
 
+import random
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -10,7 +11,7 @@ from lilypad.audio.tracks import BeatClock, BeatMap
 from lilypad.config import load as load_config
 from lilypad.input.mapper import Action
 from lilypad.stage import runtime
-from lilypad.stage.party import LINE_SECONDS, SWAY
+from lilypad.stage.party import LINE_SECONDS
 
 FRAME = 1 / 60
 SIZE = (640, 360)
@@ -143,7 +144,7 @@ def test_a_friend_on_its_turn_is_still_there_and_sways_within_a_hundredth_of_the
         room.run(FRAME)
         assert room.engine.friend == "cow"
         seen.append(dict(room.engine.subjects())["cow"].centerx - middle)
-    reach = SWAY * SIZE[1]
+    reach = 0.01 * SIZE[1]
     assert -reach - 1 <= min(seen) < -reach / 2 < reach / 2 < max(seen) <= reach + 1
     assert max(abs(b - a) for a, b in pairwise(seen)) <= 2
 
@@ -151,7 +152,7 @@ def test_a_friend_on_its_turn_is_still_there_and_sways_within_a_hundredth_of_the
 def test_a_key_brings_its_friend_named_and_the_rotation_resumes_where_it_was(room):
     room.meet("CDB")
     room.start()
-    room.run(2.0)                           # the cow's turn
+    room.run(2.6)                           # the cow's turn, and the line is over
     room.press("F")
     pressed = room.now
     assert room.engine.friend == "fox"
@@ -180,11 +181,11 @@ def test_the_key_of_the_friend_on_stage_is_the_usual_repeat(room):
 def test_two_pokes_close_together_do_not_cut_the_first_name(room):
     room.meet("CD")
     room.start()
-    room.run(2.0)
+    room.run(2.6)
     room.press("F")
     room.run(0.3)
     room.press("G")
-    assert room.engine.friend == "fox"
+    assert room.engine.friend == "fox" and room.said("name", "fox")
     room.run(0.3)
     room.press("G")
     assert room.engine.friend == "giraffe"
@@ -608,3 +609,203 @@ def test_space_takes_over_a_beat_hop_without_a_jump(room):
     assert max(heights) == pytest.approx(0.15 * h, abs=1.0)
     # A whole Space hop leaves the ground at 0.02 of the screen a frame.
     assert max(abs(b - a) for a, b in pairwise(heights)) <= 0.02 * h + 1
+
+
+# ------------------------------------------------------------------ nothing over the line
+
+
+def _until_the_line(room) -> float:
+    while not room.said("say", "praise/party_start"):
+        room.run(FRAME)
+    return room.now
+
+
+def test_an_overdue_sound_and_the_line_never_start_together(room):
+    """The cow earns the party; one frame lasts from 0.23 s to 2.15 s, past the moo's time."""
+    room.engine.name_seconds, room.engine.voice_seconds = lambda name: 0.5, lambda name: 1.0
+    room.press("C")
+    start = room.start()
+    room.run(0.23)
+    room.now = start + 2.15
+    room.run(4.0)
+    (voice_at,), (line_at,) = room.said("voice"), room.said("say")
+    assert line_at >= voice_at + 1.0 - 1e-6
+
+
+def test_the_music_is_told_to_wait_until_the_line_is_over(room):
+    room.meet("DB")
+    assert not room.engine.party_line_pending
+    room.press("C")
+    room.start()
+    assert room.engine.party_line_pending
+    line_at = _until_the_line(room)
+    while room.engine.party_line_pending:
+        room.run(FRAME)
+    assert room.now - line_at == pytest.approx(2.4, abs=2 * FRAME)
+    room.engine.end_party(room.now)
+    room.start()
+    assert room.engine.party_line_pending
+    room.engine.end_party(room.now)
+    assert not room.engine.party_line_pending
+
+
+def test_a_line_that_cannot_start_within_four_seconds_is_not_said(room):
+    room.meet("DB")
+    room.press("C")
+    start = room.start()
+    room.run(1.7)
+    room.press("0")                         # ten ducklings: more than eleven seconds
+    while room.engine.party_line_pending:
+        room.run(FRAME)
+    assert room.now - start == pytest.approx(4.0, abs=2 * FRAME)
+    room.run(20.0)
+    assert not room.said("say") and room.engine.friend is not None
+
+
+def test_a_letter_during_the_line_brings_its_friend_silently_and_does_not_cut_it(room):
+    room.meet("DB")
+    room.press("C")
+    room.start()
+    line_at = _until_the_line(room)
+    room.run(0.5)
+    room.press("I")
+    shown = room.engine.friend_up
+    assert shown.name == "iguana" and room.met[-1] == "iguana"
+    room.run(0.6)
+    assert shown.word(room.now)[1] == 1.0
+    room.press("I")                         # the friend on the page only nods
+    room.run(0.1)
+    assert not shown.ducked
+    room.run(line_at + LINE_SECONDS + 0.1 - room.now)
+    assert_nothing_is_said_over_the_line(room)
+    room.press("I")                         # and says who she is as soon as she may
+    room.run(1.0)
+    assert room.said("name", "iguana")
+
+
+def test_a_digit_during_the_line_is_only_acknowledged(room):
+    room.meet("DB")
+    room.press("C")
+    room.start()
+    line_at = _until_the_line(room)
+    room.run(0.5)
+    room.press("2")
+    assert room.engine.daisies.is_open("2")
+    room.run(1.0)
+    assert not room.engine.counting.active and room.engine.friend == "cow"
+    room.run(line_at + LINE_SECONDS + 0.1 - room.now)
+    assert_nothing_is_said_over_the_line(room)
+    room.run(0.6)                           # the next turn has had its moment
+    room.press("2")
+    assert room.engine.counting.active
+
+
+def test_a_friend_called_back_from_her_way_down_during_the_line_says_nothing(room):
+    room.meet("DB")
+    room.press("C")
+    room.run(6.7)
+    assert room.engine.friend is None and room.engine.subjects()
+    room.start()
+    room.run(0.1)
+    room.press("C")
+    room.run(1.0)
+    assert room.engine.friend == "cow"
+    assert_nothing_is_said_over_the_line(room)
+
+
+def test_the_first_turn_comes_on_during_the_line_and_only_nods(room):
+    room.meet("CD")
+    room.start()
+    room.run(1.8)
+    assert room.engine.friend == "cow"
+    room.press("C")
+    room.run(0.1)
+    assert not room.engine.friend_up.ducked
+    room.run(2.0)
+    assert_nothing_is_said_over_the_line(room)
+
+
+def test_a_friend_soon_after_the_party_hushes_its_last_line(room):
+    room.meet("CD")
+    room.start()
+    room.run(3.0)
+    room.engine.end_party(room.now)
+    room.run(1.0)
+    assert room.engine.subjects() == []
+    room.heard.clear()
+    room.press("F")
+    room.run(0.2)
+    assert [c.kind for _, c in room.heard] == ["tap", "hush", "name"]
+    room.run(9.0)
+    room.heard.clear()
+    room.press("D")                         # nothing is being said any more
+    assert [c.kind for _, c in room.heard] == ["tap"]
+
+
+# ------------------------------------------------------------------ one coming, one going
+
+
+def test_a_key_right_after_a_turn_changes_nobody_for_half_a_second(room):
+    room.meet("CDB")
+    room.start()
+    while room.engine.friend != "duck":
+        room.run(FRAME)
+    turned = room.now
+    room.run(FRAME)
+    room.press("R")
+    assert room.engine.friend == "duck" and room.engine.daisies.is_open("R")
+    assert len(room.engine.subjects()) == 2
+    room.run(turned + 0.52 - room.now)
+    room.press("R")
+    assert room.engine.friend == "rabbit"
+
+
+def test_a_key_after_the_party_brings_its_friend_without_a_wait(room):
+    room.meet("CD")
+    room.start()
+    room.run(3.0)
+    room.engine.end_party(room.now)
+    room.run(0.1)
+    room.press("F")
+    assert room.engine.friend == "fox"
+
+
+def test_a_key_that_would_put_a_third_friend_on_the_page_is_only_acknowledged(room):
+    room.meet("CD")
+    room.start()
+    while room.engine.friend != "duck":
+        room.run(FRAME)
+    room.run(0.05)
+    room.engine.end_party(room.now)         # the cow and the duck are both going down
+    room.run(FRAME)
+    assert len(room.engine.subjects()) == 2
+    room.press("F")
+    assert room.engine.friend is None and room.engine.daisies.is_open("F")
+
+
+def test_there_are_never_more_than_two_friends_on_the_page(room):
+    chance, most = random.Random(11), 0
+    for _ in range(40):
+        room.start()
+        for _ in range(chance.randint(1, 60)):
+            room.press(chance.choice("CDFGR23"))
+            for _ in range(chance.choice((1, 2, 5, 11, 31))):
+                room.run(FRAME)
+                most = max(most, len(room.engine.subjects()))
+        room.engine.end_party(room.now)
+        room.run(chance.choice((FRAME, 0.1, 0.4)))
+    assert most == 2
+
+
+def test_a_party_started_again_does_not_jerk_the_dancer_back_to_the_middle(room):
+    room.meet("C")
+    room.start()
+    room.run(1.6)
+    while abs(room.engine.friend_up.sway) < 0.008 * SIZE[1]:
+        room.run(FRAME)
+    seen = [room.engine.friend_up.sway]
+    room.start()
+    for _ in range(60):
+        room.run(FRAME)
+        seen.append(room.engine.friend_up.sway)
+    assert max(abs(b - a) for a, b in pairwise(seen)) <= 0.0021 * SIZE[1]

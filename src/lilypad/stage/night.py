@@ -13,7 +13,7 @@ from __future__ import annotations
 import pygame
 
 from ..effects.animals import ANIMAL_LETTERS
-from . import Cue, cast
+from . import cast
 from .art import AMBER, MOON, PageGrade
 from .friend import DROP_SECONDS, WORD_FROM, WORD_TO
 
@@ -27,6 +27,7 @@ DIM_FIGURES = 0.8
 GRADE_STEPS = 60              # dusk changes the light in this many steps
 DAWN_SECONDS = 3.0            # a new day's light comes up over this long
 DAWN_STEPS = 6
+COMBO_GAP = 0.25              # keys not looked at for longer than this may have come up unseen
 MAX_PLAY_STEP = 0.5           # the most one frame adds to play time: a stall is not play
 SLEEPER_AT = 0.6              # into goodnight: the last friend comes up, asleep
 SAY_AFTER = 1.0               # after it rose: "night night, cow"
@@ -61,6 +62,7 @@ class Night:
         self._dusk_end = PageGrade(night=1.0, disc=AMBER, sink=1.0, level=DUSK_LEVEL,
                                    figures=DIM_FIGURES)
         self._combo_since: float | None = None
+        self._looked_at = float("-inf")            # when the held keys were last seen
         self._armed = True            # False until the combo's keys have all come up
         self._reset()
 
@@ -133,6 +135,7 @@ class Night:
 
     def parent_keys(self, held, now: float) -> None:
         """The keys held down right now, every frame (``goodnight_combo``)."""
+        unseen, self._looked_at = now - self._looked_at > COMBO_GAP, now
         combo = set(self._cfg.goodnight_combo)
         down = combo & set(held)
         if not down:
@@ -140,7 +143,7 @@ class Night:
         if down != combo or not self._armed:
             self._combo_since = None
             return
-        if self._combo_since is None:
+        if self._combo_since is None or unseen:
             self._combo_since = now
         if now - self._combo_since < self._cfg.goodnight_hold:
             return
@@ -219,14 +222,17 @@ class Night:
 
     def _say_goodnight(self, now: float) -> None:
         self._enter("goodnight", now)
-        self._engine.take_stage(now)
+        self._engine.clear_page(now)
         self._engine.companions.asleep = True
 
     def _goodnight(self, now: float) -> None:
         since = now - self._since
         if since >= FADE_AT + FADE_SECONDS:
             self._enter("night", now)
-            self._engine.fall_asleep(now)
+            if not self._engine.key_came_down:
+                self._engine.fall_asleep(now)
+            elif self._sleeper is None:
+                self._bring_sleeper(now)
             return
         if self._sleeper is None:
             if since >= SLEEPER_AT:
@@ -234,7 +240,7 @@ class Night:
             return
         if not self._said and now - self._rose_at >= SAY_AFTER:
             self._said = True
-            self._engine.emit(Cue("say", f"night/{self._sleeper.name}"))
+            self._engine.say(f"night/{self._sleeper.name}", now)
 
     def _bring_sleeper(self, now: float) -> None:
         name = self._engine.last_friend or DEFAULT_SLEEPER
@@ -245,8 +251,7 @@ class Night:
 
     def _new_day(self, now: float) -> None:
         light = self.grade(now)                    # what is on the page: the dawn starts there
-        if self._engine.subjects():
-            self._engine.take_stage(now)
+        self._engine.clear_page(now)
         self._engine.companions.clear()
         self._engine.companions.asleep = False
         self._reset()

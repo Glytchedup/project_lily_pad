@@ -11,11 +11,12 @@ import pytest
 from lilypad import config
 from lilypad.input.mapper import classify
 from lilypad.stage import cast, runtime
-from lilypad.stage.art import AMBER, MOON, SUN, PageGrade
+from lilypad.stage.art import MOON, SUN, PageGrade
 
 ROOT = Path("src/lilypad/assets")
 SIZE = (640, 360)
 STEP = 0.05
+AMBER = (0xF0, 0xA8, 0x60)                        # the low disc, as the spec has it
 COMBO = ("LEFTSHIFT", "RIGHTSHIFT", "ENTER")
 PHASE_AFTER = {"day": "dusk", "dusk": "goodnight", "goodnight": "night", "night": "day"}
 
@@ -344,7 +345,8 @@ def test_a_key_shows_the_night_page_without_a_word_spoken_and_it_goes_black_agai
     assert not room.engine.asleep and room.engine.friend == "cow"
     room.run(0.4)
     assert room.engine.asleep and room.engine.phase == "night"
-    assert {c.kind for c in room.said(start)} == {"tap"}
+    assert {c.kind for c in room.said(start)} == {"tap", "hush"}
+    assert [c.kind for c in room.said(start)].count("hush") == 1      # as it went black
 
 
 def test_the_combo_on_the_night_page_starts_a_new_day():
@@ -629,7 +631,7 @@ def test_a_stall_at_goodnight_never_speaks_from_a_black_screen():
     start = room.now
     room.run(20.0, step=20.0)
     assert room.engine.asleep and room.engine.phase == "night"
-    assert not room.said(start)
+    assert [c.kind for c in room.said(start)] == ["hush"]
     room.press("C")
     assert not room.engine.asleep
 
@@ -789,3 +791,89 @@ def test_a_rest_taken_by_day_does_not_darken_the_morning():
     assert room.engine.asleep
     room.press("C")
     assert {room.night.grade(room.now + i * 0.1) for i in range(40)} == {PageGrade()}
+
+
+# ------------------------------------------------------- keys and the black screen
+
+def test_a_key_on_the_frame_that_ends_the_fade_shows_the_night_page():
+    room = Room()
+    room.press("C")
+    room.combo()
+    room.until("goodnight")
+    room.run(17.9)
+    assert room.engine.phase == "goodnight"
+    while room.now + 0.02 - room.began < 18.0:
+        room.run(0.02, step=0.02)
+    assert room.brightness() <= 1
+    room.now += 0.02
+    room.engine.wake(room.now)                    # the loop, for every raw key
+    room.engine.update(0.02, room.now)
+    room._note()
+    start = room.now
+    assert room.engine.phase == "night" and not room.engine.asleep
+    assert room.engine.friend == "cow" and room.night.word(room.now) is not None
+    room.run(0.1)
+    assert room.brightness() > 20
+    room.run(19.7)
+    assert not room.engine.asleep and not room.said(start)
+    room.run(0.4)
+    assert room.engine.asleep
+
+
+def test_a_key_after_a_stall_through_goodnight_brings_the_sleeper():
+    room = Room()
+    room.combo()
+    room.until("goodnight")
+    room.engine.wake(room.now + 20.0)
+    room.run(20.0, step=20.0)
+    assert room.engine.phase == "night" and room.engine.friend == "sheep"
+
+
+def test_a_key_on_an_earlier_frame_does_not_keep_the_night_page_up():
+    room = Room()
+    room.combo()
+    room.until("goodnight")
+    room.run(17.5)
+    room.press("C")
+    room.until("night")
+    assert room.engine.asleep
+
+
+@pytest.mark.parametrize("gap,phase", [(0.6, "night"), (0.2, "day")])
+def test_a_combo_is_only_held_while_the_loop_can_see_it(gap, phase):
+    """Enter may have come up and gone down again inside a long frame."""
+    room = Room()
+    room.put_to_bed()
+    room.press("LEFTSHIFT")
+    room.run(1.5, held=COMBO)
+    room.run(gap, held=COMBO, step=gap)
+    room.run(1.9 - 1.5, held=COMBO)
+    assert room.engine.phase == phase
+    room.run(1.7, held=COMBO)
+    assert room.engine.phase == "day"             # two whole seconds since the gap
+
+
+def test_every_way_to_the_black_screen_is_silent():
+    room = Room(sleep_timeout=1.0)
+    room.press("C")
+    room.run(1.2)                                 # the ordinary sleep, in the middle of her say
+    assert room.engine.asleep and room.said()[-1].kind == "hush"
+    room = Room()
+    room.combo()
+    room.until("night")
+    assert room.said()[-1].kind == "hush"
+    room.press("C")
+    start = room.now
+    room.run(20.2)
+    assert room.engine.asleep and [c.kind for c in room.said(start)][-1] == "hush"
+
+
+def test_the_first_key_of_a_new_day_does_not_wait_for_the_sleeper():
+    room = Room()
+    room.put_to_bed()
+    room.press("LEFTSHIFT")                       # up comes the sleeper
+    room.run(0.6)
+    room.night._new_day(room.now)
+    room.run(0.15, step=0.01)
+    room.press("C")
+    assert room.engine.phase == "day" and room.engine.friend == "cow"

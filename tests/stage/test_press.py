@@ -1,6 +1,15 @@
 """A deliberate poke acts; what lands on top of it in a palm slap is only acknowledged."""
 
-from lilypad.stage.press import SLAP_CALM, PressClassifier
+import random
+from pathlib import Path
+
+import pygame
+import pytest
+
+from lilypad import config
+from lilypad.input.mapper import classify
+from lilypad.stage import runtime
+from lilypad.stage.press import PressClassifier
 
 FRAME = 1 / 60
 
@@ -62,9 +71,11 @@ def test_a_lone_key_soon_after_a_slap_acts_once_it_proves_to_be_alone():
     assert 0.15 < at - 1.0 <= 0.15 + 2 * FRAME
 
 
-def test_a_key_well_after_a_slap_does_not_wait():
-    late = SLAP_CALM + 0.1
-    assert outcomes(slap("DFGCV", 0.0) + [("P", late)])[-1] == ("act", "P", late)
+@pytest.mark.parametrize("at,waits", [(1.95, True), (2.05, False)])
+def test_a_key_waits_for_two_seconds_after_a_slap_and_no_longer(at, waits):
+    what, key, acted = outcomes(slap("DFGCV", 0.0) + [("P", at)])[-1]
+    assert (what, key) == ("act", "P")
+    assert (acted > at + 0.14) if waits else (acted == at)
 
 
 def test_a_waiting_key_is_dropped_when_another_joins_it():
@@ -78,3 +89,22 @@ def test_reset_forgets_the_slap():
         classifier.press(key, at)
     classifier.reset()
     assert classifier.press("P", 0.5) == "act"
+
+
+def test_a_held_back_key_whose_time_is_up_acts_before_the_next_key():
+    """C has been alone for 162 ms when D comes down, and no frame has passed since 146 ms."""
+    pygame.init()
+    pygame.display.set_mode((640, 360))
+    engine = runtime.build_engine((640, 360), config.load(Path("config.toml")),
+                                  root=Path("src/lilypad/assets"), rng=random.Random(3))
+    for key in ("TAB", "ESC", "BACKSPACE"):
+        engine.spawn(classify(key), 10.0)
+    engine.update(FRAME, 10.0)
+    engine.spawn(classify("C"), 10.8)
+    engine.update(FRAME, 10.946)
+    assert engine.friend is None
+    engine.spawn(classify("D"), 10.962)
+    assert engine.friend == "cow"
+    for frame in range(60):
+        engine.update(FRAME, 10.963 + frame * FRAME)
+        assert engine.friend == "cow"

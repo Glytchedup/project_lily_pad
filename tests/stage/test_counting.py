@@ -300,14 +300,36 @@ def test_sleep_takes_them_off_at_once(stage):
 def test_a_duckling_pops_up_from_behind_the_lip_and_overshoots_a_little(stage):
     stage.press("1")
     stage.step(0)
-    hidden = stage.rects()[0]
-    assert hidden.top >= stage.engine.layout.crest(hidden.centerx)
+    first = stage.rects()[0]
     stage.step(0.125)
     high = stage.rects()[0]
     stage.step(0.2)
     rest = stage.rects()[0]
-    assert high.top < rest.top < hidden.top and rest.top - high.top <= 0.012 * 480 + 1
-    assert high.x == hidden.x == rest.x
+    assert high.top < rest.top < first.top and rest.top - high.top <= 0.012 * 480 + 1
+    assert high.x == first.x == rest.x
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("key", ["1", "5", "7", "0"])
+def test_every_ducklings_head_is_over_the_lip_on_its_first_frame(size, key):
+    stage = Stage(size)
+    empty, frame = pygame.Surface(size), pygame.Surface(size)
+    stage.engine.draw(empty)
+    stage.press(key)
+    stage.step(0)
+    stage.engine.daisies.clear()
+    stage.engine.draw(frame)
+    head = stage.rects()[0]
+    head.h = int(stage.engine.layout.crest(head.centerx)) - head.top
+    same = pygame.mask.from_threshold(frame.subsurface(head), (0, 0, 0), (10, 10, 10, 255),
+                                      empty.subsurface(head))
+    assert head.w * head.h - same.count() > 0.2 * head.w * head.h
+    for n in range(1, (int(key) or 10) + 1):
+        while len(stage.rects()) < n:
+            stage.now += FRAME
+            stage.engine.update(FRAME, stage.now)
+        rect = stage.rects()[-1]
+        assert stage.engine.layout.crest(rect.centerx) - rect.top >= 0.30 * rect.h
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -369,7 +391,7 @@ def test_a_duckling_never_shows_through_the_solid_bank(size, monkeypatch):
     stage.engine.draw(rest)
     stage.press("0")
     stage.step(0)
-    assert not _showing_through_the_bank(stage, rest)       # the first one, still hidden
+    assert not _showing_through_the_bank(stage, rest)       # the first one, only its head out
     stage.step(7.2 + 0.03)
     assert not _showing_through_the_bank(stage, rest)       # the tenth on its way up
     stage.step(4.0 + 0.4)

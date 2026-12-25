@@ -31,6 +31,7 @@ TAP_EVERY = 0.12             # seconds between quiet taps, however fast the keys
 SUBJECT_EVERY = 0.5          # a new subject is not replaced sooner than this
 REGRADE_EVERY = 0.5          # the page is repainted at most this often
 DEFAULT_NAME_SECONDS = 0.7
+LINE_MAY_SOUND = 2.5         # after a ``say`` cue: as long as the longest of the lines
 _SEED = 20
 #: Mapper actions that are not a key going down.
 _NOT_A_PRESS = frozenset({"chord", "mash_start", "mash_end", "hold_start", "hold_end"})
@@ -68,6 +69,9 @@ class StageEngine:
         self._presses = PressClassifier()
         self._tap_at = float("-inf")
         self._subject_at = float("-inf")
+        self._line_until = float("-inf")         # a narrator line may be sounding until then
+        #: A raw key has come down since the last ``update``.
+        self.key_came_down = False
         self._friend: Friend | None = None
         self._outgoing: list[Friend] = []
 
@@ -101,13 +105,18 @@ class StageEngine:
         return self.party_show.clock
 
     @property
+    def party_line_pending(self) -> bool:
+        """The party's opening line is still to come, or sounding: the music waits for it."""
+        return self.party_show.line_pending
+
+    @property
     def friend_up(self) -> Friend | None:
         """The friend on the page, sinking by itself or not; None once it has made way."""
         return self._friend
 
     @property
     def subject_at(self) -> float:
-        """When the page was last cleared for a new subject."""
+        """When the last subject came: the page was cleared for it."""
         return self._subject_at
 
     @property
@@ -120,6 +129,13 @@ class StageEngine:
     def friend_key(self) -> str | None:
         return self._friend.key if self.friend is not None else None
 
+    def may_replace(self, now: float) -> bool:
+        """A new subject may come: the last one has had its moment, and at most one figure is
+        in view to go down behind it."""
+        friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
+        in_view = sum(not f.gone(now) for f in friends) + self.counting.in_view(now)
+        return now - self._subject_at >= SUBJECT_EVERY and in_view <= 1
+
     def subjects(self) -> list[tuple[str, pygame.Rect]]:
         """Every figure standing on the page and the rectangle it fills, for tools and tests."""
         friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
@@ -130,6 +146,15 @@ class StageEngine:
 
     def emit(self, cue: Cue) -> None:
         self._cues.append(cue)
+
+    def say(self, line: str, now: float) -> None:
+        """A narrator line by its id. Whoever comes while it may still be sounding hushes it."""
+        self._line_until = now + LINE_MAY_SOUND
+        self.emit(Cue("say", line))
+
+    def _hush(self) -> None:
+        self._line_until = float("-inf")
+        self.emit(Cue("hush"))
 
     def drain_cues(self) -> list[Cue]:
         cues, self._cues = self._cues, []
@@ -144,6 +169,7 @@ class StageEngine:
         if action.kind in _NOT_A_PRESS:
             return
         self.wake(now)
+        self._act_on_held_back(now)
         self.daisies.press(action.key, now)
         if now - self._tap_at >= TAP_EVERY:
             self._tap_at = now
@@ -166,6 +192,11 @@ class StageEngine:
         self.companions.happy(now)
         self.emit(Cue("thud"))
 
+    def _act_on_held_back(self, now: float) -> None:
+        """A key held back after a slap acts once it has proved to be alone."""
+        if (action := self._presses.poll(now)) is not None and not self.night.press(action.key, now):
+            self._act(action, now)
+
     def _act(self, action, now: float) -> None:
         kind, key = action.kind, action.key
         if (name := cast.friend_for_key(key)) is not None:
@@ -173,10 +204,10 @@ class StageEngine:
                 return
             if self._friend is not None and self._friend.name == name:
                 self._friend.repeat(now)
-            elif now - self._subject_at >= SUBJECT_EVERY:
+            elif self.may_replace(now):
                 self.bring(name, key, now)
         elif kind == "number":
-            if self.counting.active or now - self._subject_at >= SUBJECT_EVERY:
+            if not self.party_show.announcing(now):
                 self.counting.press(action.count, key, now)
         elif kind == "space":
             if self.companions.hop(now):
@@ -193,15 +224,21 @@ class StageEngine:
                 self.companions.duck(now)
 
     def take_stage(self, now: float) -> None:
-        """Clear the page for a new subject: whoever is there drops, and stops talking."""
-        if self._friend is not None or self.counting.active:
-            self.emit(Cue("hush"))
+        """Clear the page for a new subject, who comes now."""
+        self.clear_page(now)
+        self._subject_at = now
+
+    def clear_page(self, now: float) -> None:
+        """Whoever is there drops, and stops talking. Only the line that opens a party is
+        never cut."""
+        speaking = self._friend is not None or self.counting.active or now < self._line_until
+        if speaking and not self.party_show.announcing(now):
+            self._hush()
         if self._friend is not None:
             self._friend.leave(now, DROP_SECONDS)
             self._outgoing.append(self._friend)
             self._friend = None
         self.counting.leave(now, DROP_SECONDS)
-        self._subject_at = now
 
     def bring(self, name: str, key: str, now: float, *, speaks: bool = True, calls: bool = True,
               sleepy: bool | None = None, met: bool = True, word: bool | None = None) -> Friend:
@@ -227,6 +264,7 @@ class StageEngine:
         if self.last_action_time is None:
             self.last_action_time = now
         self.night.update(dt, now)
+        self.key_came_down = False
         if (self._sleep_timeout > 0 and not self.asleep and not self.party
                 and now - self.last_action_time >= self._sleep_timeout):
             log.info("screen asleep after %.0fs with no keypresses — any key wakes it",
@@ -234,8 +272,7 @@ class StageEngine:
             self.fall_asleep(now)
         if self.asleep:
             return
-        if (action := self._presses.poll(now)) is not None and not self.night.press(action.key, now):
-            self._act(action, now)
+        self._act_on_held_back(now)
         if self.party:
             self.party_show.update(now)
         self.counting.update(now)
@@ -312,8 +349,9 @@ class StageEngine:
         self.night.parent_keys(held, now)
 
     def fall_asleep(self, now: float) -> None:
-        """Black screen, empty page behind it."""
+        """Black screen, silence, and an empty page behind it."""
         self.asleep, self._slept_at = True, now
+        self._hush()
         self._friend, self._outgoing = None, []
         self._subject_at = float("-inf")
         self.counting.clear()
@@ -324,6 +362,7 @@ class StageEngine:
     def wake(self, now: float) -> bool:
         """Any raw key. True if the screen was asleep."""
         self.last_action_time = now
+        self.key_came_down = True
         if not self.asleep:
             return False
         self.asleep = False

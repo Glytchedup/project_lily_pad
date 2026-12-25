@@ -65,14 +65,7 @@ class Friend:
         self._name_at: float | None = None               # when the name was last spoken
         self._name_due = now + NAME_AT if speaks else None
         self._voice_due = None if speaks or not self._calls else now + NAME_AT
-        self._busy_until = now + NAME_AT if speaks or self._calls else now
-        if speaks:
-            self._busy_until += name_seconds(name) + self._call_seconds()
-        elif self._calls:
-            self._busy_until += voice_seconds(name)
-
-    def _call_seconds(self) -> float:
-        return VOICE_GAP + self._voice_seconds(self.name) if self._calls else 0.0
+        self._sounds_until = now                         # the end of what it has begun to say
 
     # ----------------------------------------------------------------- state
 
@@ -84,8 +77,9 @@ class Friend:
         return self.leaving and now - self._moved_at >= self._exit_seconds
 
     def busy(self, now: float) -> bool:
-        """Its name or its own sound is being said, or is about to be."""
-        return now < self._busy_until
+        """Its name or its own sound is being said, or is still to come."""
+        return (self._name_due is not None or self._voice_due is not None
+                or now < self._sounds_until)
 
     @property
     def ducked(self) -> bool:
@@ -95,19 +89,14 @@ class Friend:
     # --------------------------------------------------------------- requests
 
     def speaking_until(self, until: float) -> None:
-        """Treat it as speaking until then: its own key only gets a nod."""
-        self._busy_until = until
+        """Treat it as speaking until then: its own key only gets a nod, and if it was on its
+        way down it comes back without a word."""
+        self._sounds_until = until
 
     def doze(self, hold: float) -> None:
         """Sleepy from now on: eyes shut, ``hold`` after a press, no own sound still to come.
         A sound that is already sounding is left to finish."""
         self.sleepy, self._hold = True, hold
-        if not self._calls:
-            return
-        if self._name_due is not None:
-            self._busy_until = self._name_due + self._name_seconds(self.name)
-        elif self._voice_due is not None:
-            self._busy_until = self._voice_due - VOICE_GAP
         self._calls, self._voice_due = False, None
 
     def keep(self, now: float) -> None:
@@ -139,7 +128,7 @@ class Friend:
         self._go("exit", now)
         self._exit_seconds = seconds
         self._name_due = self._voice_due = None
-        self._busy_until = now
+        self._sounds_until = now
 
     def _go(self, move: str, now: float) -> None:
         self._from = self._offset(now)
@@ -149,14 +138,12 @@ class Friend:
         if self.leaving:
             self._fade = (now, self.word_alpha(now), now + 0.15, 1.0)
         self._go("up", now)
-        if self.sleepy:
+        if self.sleepy or self.busy(now):
             return
         if self._name_at is None or now - self._name_at >= NAME_AGAIN:
             self._name_due = now
-            self._busy_until = now + self._name_seconds(self.name) + self._call_seconds()
         elif self._calls:
             self._voice_due = now
-            self._busy_until = now + self._voice_seconds(self.name)
 
     # ------------------------------------------------------------------ time
 
@@ -174,11 +161,13 @@ class Friend:
             self.leave(now)
         if self._name_due is not None and now >= self._name_due:
             self._name_due, self._name_at = None, now
+            self._sounds_until = now + self._name_seconds(self.name)
             self._emit(Cue("name", self.name, self.key, gain=SLEEPY_GAIN if self.sleepy else 1.0))
             if self._calls:
-                self._voice_due = now + self._name_seconds(self.name) + VOICE_GAP
+                self._voice_due = self._sounds_until + VOICE_GAP
         if self._voice_due is not None and now >= self._voice_due:
             self._voice_due = None
+            self._sounds_until = now + self._voice_seconds(self.name)
             self._emit(Cue("voice", self.name, self.key))
 
     def _offset(self, now: float) -> float:
@@ -201,8 +190,9 @@ class Friend:
         return 0.0
 
     def _dip(self, now: float) -> float:
+        """On top of any move, so that one that begins during a nod does not cut it off."""
         t = now - self._dip_at
-        if not 0.0 <= t < DIP_SECONDS or self._move not in ("rise", "rest"):
+        if not 0.0 <= t < DIP_SECONDS:
             return 0.0
         return self._px(DIP) * math.sin(math.pi * t / DIP_SECONDS)
 

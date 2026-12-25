@@ -12,12 +12,12 @@ import math
 
 from ..effects.animals import ANIMAL_LETTERS
 from ..lighting.keymap import KEY_MATRIX
-from . import Cue, cast
+from . import cast
 
 FIRST_FRIEND = 1.5          # the rotation's first friend, after the start at the soonest
 LINE_SECONDS = 2.4          # the "party_start" clip (2.3 s) and a breath: nothing is said over it
+LINE_WITHIN = 4.0           # of the start: an announcement later than this is not made at all
 SWAP_BEATS = 8
-PRESS_EVERY = 0.5           # a press does not replace what another press brought sooner than this
 FREE_BEAT = 0.5             # seconds, while there is no beat clock
 BAR_BEATS = 4
 SWAY = 0.01                 # of the screen's height, either side; out and back in two beats
@@ -37,6 +37,17 @@ class PartyShow:
         self._engine = engine
         self.active = False
         self.clock = None
+        self._line_due = False                  # the party is still to be announced
+        self._line_until = float("-inf")        # the announcement is sounding until then
+
+    @property
+    def line_pending(self) -> bool:
+        """The announcement is still to come, or sounding."""
+        return self.active and (self._line_due or self._now < self._line_until)
+
+    def announcing(self, now: float) -> bool:
+        """The announcement is sounding: nothing may be said over it, or cut it."""
+        return self.active and now < self._line_until
 
     def start(self, now: float, clock) -> None:
         self.active = True
@@ -51,11 +62,9 @@ class PartyShow:
         self._due: float | None = None          # the next swap, in beats; None before the first
         self._new_turn = False                  # ``_due`` is to be counted from this frame
         self._first_at = now + FIRST_FRIEND
-        self._sway = 0.0
-        self._line_due = True                   # the party is still to be announced
+        self._line_due, self._line_until = True, float("-inf")
         #: Who is dancing. A friend already up, such as the one that earned the party, joins in.
         self._friend = self._engine.friend_up
-        self._pressed_at = self._friend.arrived_at if self._friend is not None else float("-inf")
 
     def set_clock(self, clock) -> None:
         self.clock = clock
@@ -67,8 +76,8 @@ class PartyShow:
         self.active, self.clock, self._friend = False, None, None
         self._engine.companions.pip_pose("idle", now)
         self._engine.companions.lily_pose("tummy", now)
-        self._engine.take_stage(now)            # first: it hushes whatever is being said
-        self._engine.emit(Cue("say", "praise/party_end"))
+        self._engine.clear_page(now)            # first: it hushes whatever is being said
+        self._engine.say("praise/party_end", now)
 
     def act(self, name: str, key: str, now: float) -> bool:
         """A friend's key during the party. False: treat it as at any other time."""
@@ -79,12 +88,18 @@ class PartyShow:
         if up is not None and up.name == name:
             self._friend, self._new_turn = up, True     # no swap on top of its peekaboo
             return False
-        since = engine.subject_at if engine.counting.active else self._pressed_at
-        if now - since >= PRESS_EVERY:
-            self._pressed_at = now
-            self._friend = engine.bring(name, key, now, speaks=True, calls=False, met=True)
-            self._sway, self._new_turn = 0.0, True
+        if engine.may_replace(now):
+            self._bring(name, key, now, asked=True)
+            self._new_turn = True
         return True
+
+    def _bring(self, name: str, key: str, now: float, *, asked: bool) -> None:
+        """``asked`` by a press: named, unless the announcement is sounding."""
+        announcing = self.announcing(now)
+        self._friend = self._engine.bring(name, key, now, speaks=asked and not announcing,
+                                          calls=False, met=asked)
+        if announcing:
+            self._friend.speaking_until(self._line_until)
 
     def update(self, now: float) -> None:
         """Once a frame while ``active``, before the friend is updated."""
@@ -95,8 +110,8 @@ class PartyShow:
             self._due, self._new_turn = self._position + SWAP_BEATS, False
         if self._friend is not None and self._friend.leaving:
             self._friend = None
+        self._say_line(now)
         if not self._engine.counting.active:
-            self._say_line(now)
             self._rotate(now)
         if self._friend is not None:
             self._friend.keep(now)
@@ -151,25 +166,29 @@ class PartyShow:
         h = self._engine.layout.h
         target = SWAY * h * math.sin(math.pi * self._position) if self._index >= 0 else 0.0
         step = SWAY_SPEED * h * max(0.0, elapsed)
-        self._sway += max(-step, min(step, target - self._sway))
-        self._friend.sway = self._sway
+        self._friend.sway += max(-step, min(step, target - self._friend.sway))
 
     # -------------------------------------------------------------- whose turn
 
     def _say_line(self, now: float) -> None:
-        """Announce the party, once whoever is up has said everything."""
+        """Announce the party, once whoever is up has said everything, or not at all."""
+        if now - self._started > LINE_WITHIN:
+            self._line_due = False
         up = self._friend
-        if not self._line_due or (up is not None and (up.busy(now) or up.ducked)):
+        if (not self._line_due or self._engine.counting.active
+                or (up is not None and (up.busy(now) or up.ducked))):
             return
-        self._line_due = False
-        self._engine.emit(Cue("say", "praise/party_start"))
-        if up is not None:                      # its own key only gets a nod meanwhile
-            up.speaking_until(now + LINE_SECONDS)
+        self._line_due, self._line_until = False, now + LINE_SECONDS
+        self._engine.say("praise/party_start", now)
+        if (up := self._engine.friend_up) is not None:      # on her way down she can come back
+            up.speaking_until(self._line_until)
 
     def _rotate(self, now: float) -> None:
         up = self._friend
         if self._line_due or (up is not None and up.busy(now)):
             return                              # a new friend would hush what is being said
+        if not self._engine.may_replace(now):
+            return
         if self._due is None:
             if now < self._first_at - _EPSILON:
                 return
@@ -186,6 +205,4 @@ class PartyShow:
         on_time = self._due is not None and self._position - self._due < 1.0
         self._due = (self._due if on_time else self._position) + SWAP_BEATS
         if up is None or up.name != name:       # the only friend there is stays on
-            self._sway = 0.0
-            self._friend = self._engine.bring(name, _KEY_OF[name], now,
-                                              speaks=False, calls=False, met=False)
+            self._bring(name, _KEY_OF[name], now, asked=False)

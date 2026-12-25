@@ -20,10 +20,10 @@ GAP = 0.8                    # from one duckling to the next
 LATE = 0.1                   # a duckling later than this is timed from now, not from when it was due
 STAY = 4.0                   # after the last one
 POP_SECONDS, POP_OVERSHOOT = 0.18, 0.012
+POP_SHOWS = 0.35             # of its height, over the lip on the first frame
 _POP_TOP = 0.7               # the share of the pop spent going up; the rest settles back
 HOP, HOP_SECONDS = 0.03, 0.35
 SPEAKS_FOR = 0.9             # how long the narrator is taken to be busy after a number
-NOT_WITHIN = 0.5             # a new subject is not replaced sooner than this
 SPACING = 0.085              # of the screen's width, between neighbours
 #: Of the screen's width, from the first duckling to the last: the flat top of the painted
 #: mound. Further out the lip falls away to the water, where Lily and Pip sit.
@@ -57,15 +57,16 @@ class _Row:
         self.n, self.key, self.started = n, key, now
         self.sprite = sprite
         spacing = lay.w * min(SPACING, ROW_REACH / max(1, n - 1))
-        #: (x, y of the feet at rest, how far down is out of sight)
-        self.spots: list[tuple[float, float, float]] = []
+        #: (x, y of the feet at rest, how far down is out of sight, how far down it pops from)
+        self.spots: list[tuple[float, float, float, float]] = []
         for i in range(n):
             x = lay.centre_x + (i - (n - 1) / 2) * spacing
             under_feet = max(lay.crest(x + column) for column in feet)
             y = min(under_feet, lay.crest(x) + SHOULDER * lay.h) + SINK * lay.h
             at = self.sprite.rect_at(x, y)
             floor = max(lay.crest(column) for column in range(at.left, at.right))
-            self.spots.append((x, y, floor + GRASS * lay.h - at.top))
+            self.spots.append((x, y, floor + GRASS * lay.h - at.top,
+                               lay.crest(x) - POP_SHOWS * at.h - at.top))
         self._px = lay.px
         self.up: list[float] = []                        # when each one that is up appeared
         self.keep_until = now + (n - 1) * GAP + STAY
@@ -97,14 +98,14 @@ class _Row:
 
     def _offset(self, i: int, now: float) -> float:
         """Pixels below the resting place."""
-        depth = self.spots[i][2]
+        _, _, depth, pops_from = self.spots[i]
         if self.leaving:
             u = min(1.0, max(0.0, now - self.left_at) / self._exit_seconds)
             return self._left_from[i] + (depth - self._left_from[i]) * u * u
         over = self._px(POP_OVERSHOOT)
         u = min(1.0, max(0.0, now - self.up[i]) / POP_SECONDS)
         if u < _POP_TOP:
-            offset = depth - (depth + over) * _ease_out(u / _POP_TOP)
+            offset = pops_from - (pops_from + over) * _ease_out(u / _POP_TOP)
         else:
             offset = -over * (1.0 - u) / (1.0 - _POP_TOP)
         if 0.0 <= (t := now - self.dip_at) < DIP_SECONDS:
@@ -116,7 +117,7 @@ class _Row:
     def rects(self, now: float) -> list[pygame.Rect]:
         """Each duckling that is up, hidden part and all."""
         return [self.sprite.rect_at(x, y + self._offset(i, now))
-                for i, (x, y, _) in enumerate(self.spots[:len(self.up)])]
+                for i, (x, y, *_) in enumerate(self.spots[:len(self.up)])]
 
 
 class Counting:
@@ -131,6 +132,10 @@ class Counting:
         """Ducklings are on the page, those on their way down included."""
         return bool(self._rows)
 
+    def in_view(self, now: float) -> int:
+        """How many rows are on the page, those on their way down included."""
+        return sum(not row.gone(now) for row in self._rows)
+
     @property
     def _standing(self) -> _Row | None:
         return self._rows[-1] if self._rows and not self._rows[-1].leaving else None
@@ -141,10 +146,7 @@ class Counting:
         if row is not None and row.n == n:
             self._again(row, now)
             return True
-        # With ducklings only on their way down the engine asks at once, however new the
-        # friend that sent them there.
-        since = row.started if row is not None else self._engine.subject_at
-        if now - since < NOT_WITHIN:
+        if not self._engine.may_replace(now):
             return False
         self._engine.take_stage(now)                     # first: it sends away what is there
         size = _size(n)
