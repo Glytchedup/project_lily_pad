@@ -331,6 +331,12 @@ prompt_id = "sheet-side-v1"
 source_hash = "sha256:9e69ab7f5529ff334415b1388f619053cc18805759ff93d2e2a199eec40c82a8"
 view = "side"
 
+[page]
+bank = "page/bank.webp"
+bank_top = 0.6213
+night = "page/night.webp"
+plate = "page/day.webp"
+
 [pip]
 anchor = [0.5, 0.9416666666666667]
 eye_at = [0.3471668091574048, 0.25862258953168044]
@@ -338,3 +344,7 @@ frames = { blink = "pip/blink.webp", cheer = "pip/cheer.webp", eyes_white = "pip
 native_height = 480
 prompt_id = "pip-v1"
 source_hash = "sha256:7858f69613d57b765940d9208f4b4303ec9d839c272603d2adb9028805af75fb"
+
+[props]
+daisies = ["props/daisy_coral.webp", "props/daisy_white.webp", "props/daisy_yellow.webp"]
+duckling = "props/duckling.webp"

@@ -5,7 +5,8 @@
     add --sheets DIR if the pose sheets are not in work/prod/sheets
 
 Offline. It reads the registered masters the painted kit was packed from, keeps that kit's canvas margins
-(``stage_build``) so its ``eye_at`` fractions still land, and copies its credits rows. Each box below bounds
+(``stage_build``) so its ``eye_at`` fractions still land, and copies its credits rows (rows ``stage_page.py`` added are
+kept). Each box below bounds
 the whole canvas, margins included, and no master is upscaled. Rerunning writes the same bytes.
 
 A creature repainted after the masters were saved (``REPAINTED``) is first rebuilt from its pose sheet with
@@ -67,13 +68,14 @@ def pack_one(name, painted, masters, root):
         pack.scale_canvas, splice.register = saved
 
 
-def credit_rows(files):
-    """The painted kit's heading and its rows for the same relative paths."""
+def credit_rows(files, current=""):
+    """The painted kit's heading and its rows for the same relative paths, then the rows other tools added."""
     lines = (PAINTED / "CREDITS.md").read_text(encoding="utf-8").splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith("| `"))
     rows = {line.split("`")[1]: line for line in lines[first:] if line.startswith("| `")}
     head = ["# Stage art credits", "", *lines[first - 2:first]]
-    return "\n".join(head + [rows[file] for file in files]) + "\n"
+    others = [line for line in current.splitlines() if line.startswith("| `") and line.split("`")[1] not in files]
+    return "\n".join(head + [rows[file] for file in files] + others) + "\n"
 
 
 def main(argv=None):
@@ -101,7 +103,9 @@ def main(argv=None):
         total += size
         with Image.open(args.root / entry["frames"]["idle"]) as image:
             print(f"{name:14} {image.width}x{image.height}  {size} bytes", flush=True)
-    (args.root / "CREDITS.md").write_bytes(credit_rows(files).encode())
+    credits = args.root / "CREDITS.md"
+    current = credits.read_text(encoding="utf-8") if credits.exists() else ""
+    credits.write_bytes(credit_rows(files, current).encode())
     print(f"total: {len(cast)} creatures, {len(files)} frames, {total} bytes")
 
 

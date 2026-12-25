@@ -380,3 +380,96 @@ file = "praise/yay.ogg"
 
 [praise.you_found_it]
 file = "praise/you_found_it.ogg"
+
+[night.night]
+file = "night/night.ogg"
+
+[night.alligator]
+file = "night/alligator.ogg"
+
+[night.bear]
+file = "night/bear.ogg"
+
+[night.cow]
+file = "night/cow.ogg"
+
+[night.duck]
+file = "night/duck.ogg"
+
+[night.elephant]
+file = "night/elephant.ogg"
+
+[night.fox]
+file = "night/fox.ogg"
+
+[night.giraffe]
+file = "night/giraffe.ogg"
+
+[night.horse]
+file = "night/horse.ogg"
+
+[night.iguana]
+file = "night/iguana.ogg"
+
+[night.jellyfish]
+file = "night/jellyfish.ogg"
+
+[night.koala]
+file = "night/koala.ogg"
+
+[night.lion]
+file = "night/lion.ogg"
+
+[night.monkey]
+file = "night/monkey.ogg"
+
+[night.narwhal]
+file = "night/narwhal.ogg"
+
+[night.owl]
+file = "night/owl.ogg"
+
+[night.pig]
+file = "night/pig.ogg"
+
+[night.quail]
+file = "night/quail.ogg"
+
+[night.rabbit]
+file = "night/rabbit.ogg"
+
+[night.sheep]
+file = "night/sheep.ogg"
+
+[night.trex]
+file = "night/trex.ogg"
+
+[night.unicorn]
+file = "night/unicorn.ogg"
+
+[night.velociraptor]
+file = "night/velociraptor.ogg"
+
+[night.whale]
+file = "night/whale.ogg"
+
+[night.xrayfish]
+file = "night/xrayfish.ogg"
+
+[night.yak]
+file = "night/yak.ogg"
+
+[night.zebra]
+file = "night/zebra.ogg"
+
+[night.stegosaurus]
+file = "night/stegosaurus.ogg"
+
+[night.triceratops]
+file = "night/triceratops.ogg"
+
+[night.brachiosaurus]
+file = "night/brachiosaurus.ogg"
+
+[night.pterodactyl]
+file = "night/pterodactyl.ogg"

@@ -88,3 +88,10 @@
 | `pip/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `pip/cheer.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `pip/eyes_white.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `page/day.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 3f2e4c2cc0d65d01fc08ab5280c34cef062960960a96ad64c9dff1fa7551ee5f | AI-generated original; no reference to existing characters |
+| `page/night.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 422ca4308d695c33b5597fe7e0adafe1a271ee77205e73747b1a367700587819 | AI-generated original; no reference to existing characters |
+| `page/bank.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 4fff78358c77166a323c31d5715ca04d07f9add20990177ca1a24e2033ce002c | AI-generated original; no reference to existing characters |
+| `props/duckling.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 2e883ed34cd40de327bff3c818f60d461bd33b7cfda856cc3376806bbd5755cc | AI-generated original; no reference to existing characters |
+| `props/daisy_coral.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 2f85ab9bcfb31f3a5c5e1a7992e16cc21405bf5dee1bdad7dc7bfb6a62ee2243 | AI-generated original; no reference to existing characters |
+| `props/daisy_white.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 2f85ab9bcfb31f3a5c5e1a7992e16cc21405bf5dee1bdad7dc7bfb6a62ee2243 | AI-generated original; no reference to existing characters |
+| `props/daisy_yellow.webp` | google/gemini-3-pro-image | 2026-12-25 | A | 2f85ab9bcfb31f3a5c5e1a7992e16cc21405bf5dee1bdad7dc7bfb6a62ee2243 | AI-generated original; no reference to existing characters |
