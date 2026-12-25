@@ -23,6 +23,7 @@ DUSK_SECONDS = 60.0
 GOODNIGHT_SECONDS = 18.0            # as long as the picture takes to go black
 TURN_SECONDS = 1.0                  # into a new day, or the night page
 DIM = 0.5                           # a press after the day is over
+BEDTIME_SECONDS = 4.0               # a glow brighter than goodnight allows comes down this slowly
 OVER_TINT = 0.25                    # what a press then adds, at least, to the friend's own key
 LONGEST_STEP = 0.05                 # a frame that took longer does not hurry the friend's tint
 
@@ -53,7 +54,7 @@ class StageLighting(LightingEngine):
         self._warm: dict[tuple[int, int], float] = {}       # cell: share of the friend's tint
         self._friend_cell: tuple[int, int] | None = None
         self._followed_at: float | None = None
-        self._sent = blank_grid()
+        self._sent = self._at_bedtime = blank_grid()     # last sent, and when goodnight began
         self._waking = False
         self._woke_at = float("-inf")
 
@@ -63,6 +64,7 @@ class StageLighting(LightingEngine):
         if phase != self._phase and phase in PHASES:
             self._from = self._ambient(now)
             self._phase, self._phase_since = phase, now
+            self._at_bedtime = self._sent
 
         passed = 0.0 if self._followed_at is None else now - self._followed_at
         self._followed_at = now
@@ -93,7 +95,7 @@ class StageLighting(LightingEngine):
         if on:
             self._glows.clear()
             self._warm.clear()
-            self._sent = blank_grid()
+            self._sent = self._at_bedtime = blank_grid()
             self._phase_since = float("-inf")     # a change in the dark is over at once
         else:
             self._waking = True
@@ -107,21 +109,33 @@ class StageLighting(LightingEngine):
         return (*(a + (b - a) * part for a, b in zip(was, colour)),
                 was_strength + (strength - was_strength) * tint_part)
 
-    def _peak(self, cell: tuple[int, int], full, tinted, now: float) -> list[float]:
-        """How bright a key pressed just now gets: never less than it already is.
-
-        At goodnight its lift above the resting board shrinks with the fade still to come, so
-        that no key is bright when the screen goes black.
-        """
+    def _fresh(self, full, tinted) -> list[float]:
+        """What a press lights a key to, before goodnight takes its share."""
         if self._phase == "day":
-            glow = CORAL
-        else:
-            glow = [max(value + lift * DIM, coral * DIM, warm + lift * OVER_TINT)
-                    for value, lift, coral, warm in zip(full, _PRESS_LIFT, CORAL, tinted)]
-        if self._phase == "goodnight":
-            left = 1.0 - _part(now - self._phase_since, GOODNIGHT_SECONDS)
-            glow = [value + (lit - value) * left for lit, value in zip(glow, full)]
+            return list(CORAL)
+        return [max(value + lift * DIM, coral * DIM, warm + lift * OVER_TINT)
+                for value, lift, coral, warm in zip(full, _PRESS_LIFT, CORAL, tinted)]
+
+    def _fading(self, lit, full, now: float) -> list[float]:
+        """At goodnight the lift above the resting board shrinks with the fade still to come, so
+        that no key is bright when the screen goes black."""
+        if self._phase != "goodnight":
+            return list(lit)
+        left = 1.0 - _part(now - self._phase_since, GOODNIGHT_SECONDS)
+        return [value + (level - value) * left for level, value in zip(lit, full)]
+
+    def _peak(self, cell: tuple[int, int], full, tinted, now: float) -> list[float]:
+        """How bright a key pressed just now gets: never less than it already is."""
+        glow = self._fading(self._fresh(full, tinted), full, now)
         return [max(pair) for pair in zip(glow, self._sent[cell[0]][cell[1]])]
+
+    def _ceiling(self, cell: tuple[int, int], full, tinted, now: float) -> list[float]:
+        """The most a pressed key may show at goodnight, however fast it is hit again. A key
+        that was brighter when goodnight began comes down to it, so nothing drops at once."""
+        extra = 1.0 - _part(now - self._phase_since, BEDTIME_SECONDS)
+        most = [lit + max(0.0, was - lit) * extra for lit, was in
+                zip(self._fresh(full, tinted), self._at_bedtime[cell[0]][cell[1]])]
+        return self._fading(most, full, now)
 
     def render(self, now: float):
         """This frame's 6 x 22 grid."""
@@ -142,9 +156,11 @@ class StageLighting(LightingEngine):
                 if glow[1] is None:
                     glow[1] = self._peak(cell, full, colour, now)
                 left = 1.0 - _part(now - glow[0], PRESS_FADE_SECONDS)
+                lit = [value + (peak - value) * left for value, peak in zip(rest, glow[1])]
+                if self._phase == "goodnight":
+                    lit = [min(pair) for pair in zip(lit, self._ceiling(cell, full, colour, now))]
                 # The brighter of the two: a glow and a tint never fade on top of each other.
-                colour = [max(warm, value + (peak - value) * left)
-                          for warm, value, peak in zip(colour, rest, glow[1])]
+                colour = [max(pair) for pair in zip(colour, lit)]
             grid[cell[0]][cell[1]] = tuple(round(value) for value in colour)
         self._sent = grid
         return grid

@@ -340,6 +340,40 @@ def test_in_the_last_second_before_the_dark_no_key_is_bright(at):
     assert_gentle(board.frames[start:], pressed="FGHJ")
 
 
+@pytest.mark.parametrize("rate", [12, 20, 30, 60])
+@pytest.mark.parametrize("since", ["day", "dusk"])
+def test_keys_hit_again_and_again_go_dark_with_the_rest(rate, since):
+    """Four keys together, from before goodnight until the screen sleeps, at the loop's pace."""
+    board, keys = Board(), "FGHJ"
+    sent, hit_at = [], float("-inf")
+
+    def hammer(seconds):
+        nonlocal hit_at
+        for _ in range(round(seconds * 60)):
+            board.now += 1 / 60 + 1e-6
+            if board.now - hit_at >= 1 / rate - 1e-4:
+                hit_at = board.now
+                for key in keys:
+                    board.lights.key_pressed(key, board.now)
+            board.lights.follow([], board.engine, board.now)
+            frames = board.backend.frames_applied
+            board.lights.tick(board.now)
+            if board.backend.frames_applied > frames:
+                sent.append(board.backend.last_grid)
+
+    if since == "dusk":
+        board.engine.phase = "dusk"
+        board.run(57)
+    hammer(3)
+    board.engine.phase = "goodnight"
+    hammer(17)
+    assert board.key("F") != board.key("A")              # still answered
+    last = len(sent) - 1
+    hammer(1)
+    assert max(max(colour) for frame in sent[last:] for colour in colours(frame)) <= 12
+    assert_gentle(sent, pressed=keys)                    # and nothing was cut on the way
+
+
 def test_the_friends_key_does_not_jump_when_a_frame_takes_seconds():
     board = Board()
     for friend in ("C", None):

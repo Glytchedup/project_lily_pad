@@ -52,8 +52,17 @@ def build_lighting(backend, cfg) -> StageLighting:
     return StageLighting(backend, fps=cfg.lighting.fps, brightness=cfg.lighting.brightness)
 
 
+def party_gate(engine) -> str:
+    """May a party start now? See ``StageAudio.party_gate``."""
+    if engine.night.party_blocked:
+        return "evening"
+    return "dark" if engine.asleep else "open"
+
+
 def connect(engine: StageEngine, audio: StageAudio) -> None:
-    """Let the stage time the friend's own sound from the clip that says its name."""
+    """Let the stage time the friend's own sound from the clip that says its name, and the
+    audio ask the stage whether a party may start."""
+    audio.party_gate = lambda: party_gate(engine)
     engine.name_seconds = audio.name_seconds
     engine.voice_seconds = audio.voice_seconds
 
@@ -75,9 +84,6 @@ def after_spawn(engine, audio, lighting, now: float) -> list:
 def before_update(engine, audio, held, now: float) -> None:
     """``held``: the names of the keys that are down."""
     engine.parent_keys(held, now)
-    evening = engine.night.party_blocked
-    audio.party_blocked = evening or engine.asleep
-    audio.dark_only = engine.asleep and not evening
     audio.party_line_pending = engine.party_line_pending
 
 

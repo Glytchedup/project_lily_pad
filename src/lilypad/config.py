@@ -177,7 +177,10 @@ def _load_stage(data: dict) -> StageConfig:
     combo = _value(data, "stage.goodnight_combo", StageConfig.goodnight_combo)
     if not isinstance(combo, (list, tuple)) or not all(isinstance(k, str) for k in combo):
         raise ValueError(f"stage.goodnight_combo must be a list of key names, got {combo!r}")
-    combo = tuple(k.upper() for k in combo)
+    # A name no keyboard sends cannot be told from a rare one: evdev has hundreds, SDL its own.
+    combo = tuple(k.strip().upper() for k in combo)
+    if not all(combo):
+        raise ValueError(f"stage.goodnight_combo has an empty key name: {combo!r}")
     if len(set(combo)) < 2:
         raise ValueError("stage.goodnight_combo needs at least 2 keys: one is too easy to mash")
     return StageConfig(

@@ -576,19 +576,19 @@ def test_after_the_minute_one_row_of_ducklings_giving_way_to_another_is_an_exit(
 @pytest.mark.parametrize("by_combo", [False, True])
 @pytest.mark.parametrize("stage_first", [False, True])
 def test_a_party_earned_around_the_start_of_dusk_never_plays_into_it(by_combo, stage_first):
-    """The loop's own order. The audio engine goes by a copy of ``party_blocked`` made once a
-    frame, a key press can start its party before that copy is renewed, and with
-    ``music.party_show`` off the stage hears of the party only after its own update."""
+    """The loop's own order. The audio asks the stage whether a party may start when a key
+    press would start one, and with ``music.party_show`` off the stage hears of the party only
+    after its own update."""
     parties = []
     for earned in range(-3, 6):                   # frames from the one dusk would begin on
         room = Room(wind_down_minutes=0.0 if by_combo else 0.05)
-        audio = SimpleNamespace(party_blocked=False)
+        audio = SimpleNamespace()
         if not by_combo:
             room.press("LEFTSHIFT")
         calm = round((2.0 if by_combo else 3.0) / STEP)
         for frame in range(calm + 20):
             room.now += STEP
-            started = frame == calm + earned and not audio.party_blocked
+            started = frame == calm + earned and runtime.party_gate(room.engine) == "open"
             runtime.before_update(room.engine, audio, COMBO if by_combo else (), room.now)
             if stage_first:
                 room.engine.update(STEP, room.now)

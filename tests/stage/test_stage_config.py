@@ -58,6 +58,7 @@ def test_the_shipped_stage_table_is_the_defaults():
     ("hold_seconds = 3", "hold_seconds", 3.0),
     ("word = false", "word", False),
     ('goodnight_combo = ["LEFTCTRL", "ENTER"]', "goodnight_combo", ("LEFTCTRL", "ENTER")),
+    ('goodnight_combo = [" leftctrl", "Enter "]', "goodnight_combo", ("LEFTCTRL", "ENTER")),
     ("goodnight_hold = 4", "goodnight_hold", 4.0),
 ])
 def test_every_stage_key_parses(tmp_path, line, key, value):
@@ -74,6 +75,8 @@ BAD_VALUES = [
     'goodnight_combo = "ENTER"',
     "goodnight_combo = [1, 2]",
     "goodnight_combo = 5",
+    'goodnight_combo = ["LEFTSHIFT", "ENTER", ""]',
+    'goodnight_combo = ["LEFTSHIFT", "ENTER", "  "]',
 ]
 
 
@@ -92,7 +95,7 @@ def test_a_bad_stage_value_only_warns_where_the_stage_does_not_run(tmp_path, cap
     assert [r.levelname for r in caplog.records] == ["WARNING"]
 
 
-@pytest.mark.parametrize("combo", ['["enter", "ENTER"]', '["ENTER"]', "[]"])
+@pytest.mark.parametrize("combo", ['["enter", "ENTER"]', '["ENTER", " ENTER "]', '["ENTER"]', "[]"])
 def test_the_goodnight_combo_needs_two_different_keys(tmp_path, combo):
     with pytest.raises(ValueError, match="at least 2 keys"):
         loaded(tmp_path, f'[experience]\nmode = "stage"\n[stage]\ngoodnight_combo = {combo}\n')

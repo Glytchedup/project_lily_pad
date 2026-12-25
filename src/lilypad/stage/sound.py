@@ -27,58 +27,79 @@ HUSH_MS = 80
 PARTY_LINE_WAIT = 8.0       # the track waits this long for the party line, at most
 
 
-class _Fader:
-    """A channel that can be hushed. A clip asked for while it fades starts when it is quiet.
+class _Voice:
+    """One speaker on two mixer channels, so that a clip starts while the last one still fades.
 
-    ``play()`` on a fading channel would cut the fade short, which clicks.
+    ``play()`` on a channel cuts whatever is on it, which clicks. The mixer is asked what is
+    sounding, not a clock: after a long frame only the mixer knows.
     """
 
-    def __init__(self, channel) -> None:
-        self.channel = channel
-        self._hushed_at = float("-inf")
-        self._waiting: tuple | None = None          # (sound, volume)
+    def __init__(self, *channels) -> None:
+        self._channels = channels
+        self._fading: list = []                     # hushed, the one hushed first in front
 
-    def hush(self, now: float) -> None:
-        self.channel.fadeout(HUSH_MS)
-        self._hushed_at, self._waiting = now, None
+    def hush(self) -> None:
+        for channel in self._channels:
+            if channel not in self._fading and self._busy(channel):
+                try:
+                    channel.fadeout(HUSH_MS)
+                    self._fading.append(channel)
+                except Exception as exc:            # noqa: BLE001 — sound is never worth a crash
+                    log.warning("a voice failed to fade (%s)", exc)
 
-    def play(self, sound, volume: float, now: float) -> None:
-        """A later clip takes the place of one still waiting."""
-        self._waiting = (sound, volume)
-        self.release(now)
-
-    def release(self, now: float) -> None:
-        if self._waiting is None or 0.0 <= now - self._hushed_at < HUSH_MS / 1000.0:
+    def play(self, sound, volume: float) -> None:
+        """At once, over the last 80 ms of whatever this voice was saying."""
+        self.hush()
+        idle = [channel for channel in self._channels if not self._busy(channel)]
+        channel = (idle or self._fading or self._channels)[0]
+        try:
+            sound.set_volume(volume)
+            channel.play(sound)
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("a voice failed to play (%s)", exc)
             return
-        (sound, volume), self._waiting = self._waiting, None
-        sound.set_volume(volume)
-        self.channel.play(sound)
+        if channel in self._fading:
+            self._fading.remove(channel)
+
+    def _busy(self, channel) -> bool:
+        try:
+            busy = channel.get_busy()
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("a voice's channel does not answer (%s)", exc)
+            busy = False
+        if not busy and channel in self._fading:
+            self._fading.remove(channel)
+        return busy
 
     def stop(self) -> None:
-        self._waiting = None
-        self.channel.stop()
+        self._fading.clear()
+        for channel in self._channels:
+            try:
+                channel.stop()
+            except Exception:                       # noqa: BLE001
+                pass
 
 
 class StageAudio(AudioEngine):
     def __init__(self, *args, **kwargs) -> None:
-        #: Set every frame by ``runtime``: no party may start (dusk and night).
-        self.party_blocked = False
-        #: ``party_blocked`` only because the screen is black.
-        self.dark_only = False
+        #: Set by ``runtime.connect``, asked whenever it matters: may a party start now?
+        #: "open"; "dark" (a black screen by day: it is held); "evening" (it is dropped, and
+        #: nothing counts towards the next).
+        self.party_gate = lambda: "open"
+        self._party_held = False
         #: Set every frame by ``runtime``: the party is still to be announced.
         self.party_line_pending = False
-        self._speech: _Fader | None = None
-        self._calls: _Fader | None = None
+        self._speech: _Voice | None = None
+        self._calls: _Voice | None = None
         self._clips: dict[tuple[str, str], object] = {}
         super().__init__(*args, **kwargs)
         if not self._enabled:
             return
         import pygame
-        # Channel 0 is the narrator, channel 1 the friend's own sound: both can be faded, and
-        # no tap can land on either.
-        pygame.mixer.set_reserved(2)
-        self._speech = _Fader(self._narrator)
-        self._calls = _Fader(pygame.mixer.Channel(1))
+        # Two channels for the narrator, two for the friend's own sound; no tap can land on them.
+        pygame.mixer.set_reserved(4)
+        self._speech = _Voice(self._narrator, pygame.mixer.Channel(1))
+        self._calls = _Voice(pygame.mixer.Channel(2), pygame.mixer.Channel(3))
         self._preload()
 
     def _preload(self) -> None:
@@ -121,11 +142,11 @@ class StageAudio(AudioEngine):
             return
         for cue in cues:
             try:
-                self._play_cue(cue, now)
+                self._play_cue(cue)
             except Exception as exc:         # noqa: BLE001 — sound is never worth a crash
                 log.warning("cue %s failed to play (%s)", cue.kind, exc)
 
-    def _play_cue(self, cue, now: float) -> None:
+    def _play_cue(self, cue) -> None:
         kind = cue.kind
         if kind == "tap":
             if self.key_notes:
@@ -136,53 +157,55 @@ class StageAudio(AudioEngine):
             self._effect("boing", BOING_GAIN * cue.gain)
         elif kind == "voice":
             if voice := ANIMAL_VOICES.get(cue.name):
-                self._effect(voice, VOICE_GAIN * cue.gain, self._calls, now)
+                self._effect(voice, VOICE_GAIN * cue.gain, self._calls)
         elif kind == "hush":
-            self._speech.hush(now)
-            self._calls.hush(now)
+            self._speech.hush()
+            self._calls.hush()
         elif kind == "name":
-            self._say("animals", cue.name, cue.gain, now)
+            self._say("animals", cue.name, cue.gain)
         elif kind == "count":
             if self.count_aloud:
                 group = "endings" if cue.name == "final" else "numbers"
-                self._say(group, str(cue.n), cue.gain, now)
+                self._say(group, str(cue.n), cue.gain)
         elif kind == "say":
             group, _, key = cue.name.partition("/")
             if group == "night" and self._clip(group, key) is None:
                 key = "night"
-            self._say(group, key, cue.gain, now)
+            self._say(group, key, cue.gain)
 
-    def _effect(self, name: str, gain: float, fader: _Fader | None = None,
-                now: float = 0.0) -> None:
+    def _effect(self, name: str, gain: float, voice: _Voice | None = None) -> None:
         sound = self._get(name)
         if sound is None:
             return
         volume = min(1.0, self.volume * gain * self._duck)
-        if fader is not None:
-            fader.play(sound, volume, now)
+        if voice is not None:
+            voice.play(sound, volume)
         else:
             sound.set_volume(volume)
             sound.play()
 
-    def _say(self, group: str, key: str, gain: float, now: float) -> None:
-        """Straight to the narrator's channel: the stage has already decided who may speak."""
+    def _say(self, group: str, key: str, gain: float) -> None:
+        """Straight to the narrator's channels: the stage has already decided who may speak."""
         clip = self._clip(group, key)
         if clip is None:
             return
         volume = min(1.0, gain * self.volume * self.narrator.gain(
             party_playing=self._party == "playing"))
-        self._speech.play(clip, volume, now)
+        self._speech.play(clip, volume)
 
     # ------------------------------------------------------------------ time
 
     def tick(self, now: float) -> None:
+        if self._gate() == "open" and self._party_held:
+            self._start_party(now)
         super().tick(now)
-        for fader in (self._speech, self._calls):
-            if fader is not None:
-                fader.release(now)
 
     def _tick_reward(self, now: float) -> None:
-        """The track waits for the party line."""
+        """The track waits for the party line. A party still to get its track is called off
+        when the evening comes first."""
+        if self._party == "starting" and self._gate() != "open":
+            self._call_off(now)
+            return
         if (self._party == "starting" and self.party_line_pending
                 and now - self._party_at < PARTY_LINE_WAIT):
             return
@@ -199,31 +222,65 @@ class StageAudio(AudioEngine):
     def narrate(self, event, now=None) -> bool:
         return False
 
+    def narrate_count(self, n, kind=None) -> None:
+        pass
+
+    def _speak(self, group, sound, now) -> bool:
+        """The classic narrator knows one of the two channels, so it never gets to speak."""
+        return False
+
     @property
     def reward_progress(self) -> float:
         """The page shows no meter."""
         return 0.0
 
-    def note_animal(self, name: str, now: float) -> None:
-        if self.dark_only:           # a friend is shown, so a key has just lit the screen
-            self.party_blocked = self.dark_only = False
-        super().note_animal(name, now)
+    # ------------------------------------------------------------- the party gate
 
-    def _start_party(self, now: float) -> None:
-        if self.party_blocked:
-            # A party that falls due at bedtime or on a black screen is dropped, not held.
+    @property
+    def party_blocked(self) -> bool:
+        return self.party_gate() != "open"
+
+    def _gate(self) -> str:
+        """The gate now. The evening empties the count, so a new day starts from nothing."""
+        if (gate := self.party_gate()) == "evening":
             self._active_seconds = 0.0
             self._press_count = 0
             self._animals_met.clear()
+            self._party_held = False
+        return gate
+
+    def note_animal(self, name: str, now: float) -> None:
+        if self._gate() != "evening":
+            super().note_animal(name, now)
+
+    def notify_activity(self, now: float) -> None:
+        if self._gate() != "evening":
+            super().notify_activity(now)
+
+    def _start_party(self, now: float) -> None:
+        gate = self._gate()
+        self._party_held = gate == "dark"
+        if gate == "open":
+            super()._start_party(now)
+
+    def consume_party_started(self) -> bool:
+        if self._party_pending and self._gate() != "open":
+            self._call_off(self._party_at)
+        return super().consume_party_started()
+
+    def _call_off(self, now: float) -> None:
+        """The gate closed between a party's start and its track."""
+        if not self._party_pending:
+            self._end_party(now)
             return
-        super()._start_party(now)
+        # The stage has not heard of it yet: there was no party. In the dark it is still owed.
+        self._party, self._party_pending = "idle", False
+        self._party_held = self.party_gate() == "dark"
 
     def close(self) -> None:
-        if self._enabled and self._calls is not None:
-            try:
-                self._calls.stop()
-            except Exception:                 # noqa: BLE001
-                pass
+        for voice in (self._speech, self._calls):
+            if self._enabled and voice is not None:
+                voice.stop()
         self._speech = self._calls = None
         self._clips.clear()
         super().close()
