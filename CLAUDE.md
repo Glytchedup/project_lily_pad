@@ -168,6 +168,7 @@ call the same four or they render the legacy look.
 | `fx/` | `glow.py` (`fx_style`) | painted stars, confetti, bubbles, balloons, glints, bokeh |
 | `letters/`, `eyes/` | `letters.py`, `eyes.py` | A–Z animal-pattern stickers and the googly-eye kit; digits keep the outline font |
 | `storybook/`, `album/` | `storybook.py`, `album.py` | 26 letter cards; the day-card backdrop |
+| `fonts/` | `typeface.py` | Fraunces and Atkinson Hyperlegible Next (OFL) for parent-facing text |
 | `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips; four anthems + beat maps |
 
 Gait frames come from the effect clock (`AnimalCrossing.pose_for`, no rng). The
@@ -177,9 +178,30 @@ rides, ducks, jumps and greetings; `storybook.py` shows a letter's card after th
 presses (and cycles them in attract); `album.py` flies each new animal's portrait into
 a top strip; `parade.py` runs the **Grand Parade** on alphabet completion and the
 three-animal trios during parties; `lighting/show.py` mirrors animals and the beat onto
-the keyboard. `stats.py` + `summary.py` back the parent's "Today's play" card — memory
-only, nothing on disk, and `summary` runs on the escape path so it must return by its
-deadline and never raise.
+the keyboard.
+
+**Today's play card (the parent's exit page).** `stats.py` holds the session in memory
+only. Everything that moves its clock goes through `stats.ComboFilter` in the main loop
+(`play.on_action`, `on_animal`, `on_party`, `party_playing`; `settle` once a frame,
+`finish` on the escape path), so the parent's exit gesture is never counted as play. A
+press of a combo key is in doubt until its key comes up; meanwhile everything after it
+waits in one line, because `PlayStats` must hear the session in time order (an action
+counted late reads as a silence and splits the sitting). Add a new stats feed to the
+filter; never call `stats` directly from the loop.
+`effects/playcard.py` draws the card as an opaque base plus cropped layers;
+`summary.run_summary` shows it on the escape path and stages the layers in, so it must
+return by its deadline and never raise (D39, D43). When you touch it:
+- Every animal picture goes through `playcard._creature`, with `halt()` polled before
+  each one and before each section. New drawing work keeps that poll.
+- The static card is `CardBuild.final()`: the base with every layer at rest. Restore a
+  faded per-pixel-alpha surface with `set_alpha(255)`; `None` switches its blending off.
+- Text a parent reads uses the `typeface.py` roles (`display`, `heading`, `text`,
+  `medium`, `strong`); the child's letters keep their own art.
+- A mark on the play ribbon is placed with `_Ribbon.slot()` and `.at()`, which keep it on
+  its own side of a gap; each sitting owns whole columns (`bounds`, `runs`), and a column
+  is whole buckets of `PlayStats.press_runs()`, so a bar is a whole number of presses.
+- Look at it with `python tools/art/card_preview.py --out DIR --film`.
+  `tests/test_playcard_layout.py` fails on any mark that collides or leaves the safe area.
 
 **Letter placement.** Giant letters and count-along digits ask `ctx.occupied()`
 (`EffectEngine._occupied`: Pip and his pad, Lily, the storybook card's third, the
@@ -230,7 +252,7 @@ when it boots before the monitor wakes. Re-run `install.sh` after changing monit
 pip install -e .[dev]
 python -m lilypad --dev       # windowed dev mode, mock lighting
 python -m lilypad --dev --smoke 6   # automated full-pipeline self-test
-pytest                        # 1772 passed, 5 skipped (~90 s)
+pytest                        # 6651 passed, 6 skipped (~3 min)
 python -m lilypad.bench       # frame-time replay of heavy, party and idle scenes
 ```
 

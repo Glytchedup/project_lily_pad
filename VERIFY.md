@@ -290,6 +290,19 @@ audio. `kill -USR1` produced `/run/lilypad/frame.png`, showing the painted pond,
 - [ ] Lily appears, moves to a new spot after about 75 s, and sleeps when the screen does.
 - [ ] Hold both Shifts + Backspace: a "Today's play" card shows for a few seconds
       and the app still exits at the 5 s mark with no extra wait.
+- [ ] The card comes up from black and its parts arrive smoothly over about a second
+      (no stutter, no black flash), then hold still. The redrawn card has only been
+      timed on a desktop.
+- [ ] From the sofa you can read the time played, the sentence under it and the
+      labels on the ribbon ("Party", "Longest stretch").
+- [ ] Press a key while the card is up: nothing happens, and it still leaves on time.
+- [ ] Leave straight after starting the app: the card says "No play yet" (the
+      three keys you held to leave are not counted).
+- [ ] Tap Shift a few times, wait a second, then leave: the card counts those presses.
+- [ ] Hold one Shift down and press letters for a minute or two, let go, then leave:
+      the card shows one sitting of that length, not two short ones.
+- [ ] Press four letters, then hold the exit combo while someone taps one more
+      letter: the card says 5 key presses, not 8.
 - [ ] Keyboard lights follow walking animals and the party beat.
 - [ ] `--config config.legacy.toml` (or `effects.animal_art = "traced"`,
       `scene.world = "drawn"`, `audio.voice = "espeak"`) restores the classic look.
