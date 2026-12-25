@@ -200,6 +200,9 @@ return by its deadline and never raise (D39, D43). When you touch it:
 - A mark on the play ribbon is placed with `_Ribbon.slot()` and `.at()`, which keep it on
   its own side of a gap; each sitting owns whole columns (`bounds`, `runs`), and a column
   is whole buckets of `PlayStats.press_runs()`, so a bar is a whole number of presses.
+- The same font is a few pixels wider or narrower on Linux than on Windows (up to 15% where
+  small text stands at its size floor), and the Pi is Linux. Place text by measuring its ink,
+  and run the card tests under Linux before trusting a layout: CI does, and WSL can locally.
 - Look at it with `python tools/art/card_preview.py --out DIR --film`.
   `tests/test_playcard_layout.py` fails on any mark that collides or leaves the safe area.
 
@@ -252,7 +255,7 @@ when it boots before the monitor wakes. Re-run `install.sh` after changing monit
 pip install -e .[dev]
 python -m lilypad --dev       # windowed dev mode, mock lighting
 python -m lilypad --dev --smoke 6   # automated full-pipeline self-test
-pytest                        # 6651 passed, 6 skipped (~3 min)
+pytest                        # 6652 passed, 6 skipped (~3 min)
 python -m lilypad.bench       # frame-time replay of heavy, party and idle scenes
 ```
 
