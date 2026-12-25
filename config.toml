@@ -20,7 +20,8 @@ hold_seconds = 6.5
 # Print the friend's name on the bank.
 word = true
 # Parent's goodnight gesture: hold ALL of these for `goodnight_hold` seconds to start the
-# sunset early, or to start a new day once it is night.
+# sunset early, or to start a new day once it is night. At least two different keys, named as
+# in [escape] combo; a misspelled name never matches.
 goodnight_combo = ["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]
 goodnight_hold = 2.0
 
@@ -29,9 +30,9 @@ goodnight_hold = 2.0
 mute = false
 # 0.0 .. 1.0
 volume = 0.65
-# Speech source: "narrator" or "espeak".
+# Speech source: "narrator" or "espeak". The stage always uses the narrator.
 voice = "narrator"
-# Speak short phrases for animals and letters.
+# Speak short phrases for animals and letters. No effect on the stage.
 phrases = true
 # Count number-key shapes aloud.
 count_aloud = true
@@ -40,7 +41,8 @@ count_aloud = true
 # Every key plays a note of the C major pentatonic scale, laid out like a piano
 # across the keyboard: lower rows are lower notes, left to right climbs. That
 # scale has no clashing intervals, so any handful of keys pressed together is a
-# chord. false = no key notes (character cues and chimes only).
+# chord. false = no key notes (character cues and chimes only). On the stage this is the
+# quiet tap of each key.
 key_notes = true
 # Background instrumental tunes:
 #   "reward" — silence while playing, then a whole track has to be EARNED:
@@ -55,6 +57,8 @@ key_notes = true
 #              keypress, so playing is never competing with backing music
 #   "always" — loop continuously
 #   "off"    — never
+# The stage's only music is the party: "off" means no parties there, and every other value
+# means "reward".
 tunes = "reward"
 # Background music level, 0.0 .. 1.0. Separate from audio.volume, which sets
 # the level of the keypress cues.
@@ -98,6 +102,7 @@ bundled_tracks = true
 # Preferred reward music: "folder_first", "bundled" or "generated".
 reward_source = "folder_first"
 # Synchronize the keyboard, characters and fireflies to the reward track (120 BPM without a map).
+# On the stage it only decides whether the dance follows the track's beat map.
 party_show = true
 
 [display]
@@ -105,7 +110,7 @@ party_show = true
 dev_window = [1280, 720]
 # Target frames per second.
 fps = 60
-# Seconds of no keypresses before the idle "attract" animation starts.
+# Seconds of no keypresses before the idle "attract" animation starts. The stage has none.
 idle_timeout = 60.0
 # Seconds of no keypresses before the screen goes fully black and the keyboard
 # lights go out — the app is still running, and the very next keypress brings
@@ -184,7 +189,7 @@ backend = "auto"
 brightness = 0.9
 # Lighting frame rate (keyboard USB updates per second).
 fps = 30
-# Mirror on-screen animals on the keyboard LEDs.
+# Mirror on-screen animals on the keyboard LEDs. No effect on the stage.
 mirror_animals = true
 
 [escape]

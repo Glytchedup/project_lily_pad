@@ -6,6 +6,19 @@ letters, count-along shapes, confetti, fireworks, a bouncing frog — and the
 keyboard's own RGB lights react with ripples and rainbows. The toddler cannot
 exit the app, reach the OS, or trigger anything unexpected.
 
+There are **two experiences**, set by `[experience] mode`. The shipped `config.toml`
+starts the **stage**: a daylight page from a board book where one key brings one large
+friend, its name printed and spoken, its own sound, then quiet. The same key again plays
+peekaboo, a digit counts ducklings, and after about ten minutes of play the sun sets and
+the page says night night. Every key still opens a daisy, and a palm slap gets one soft
+answer. Eight different animals earn a party: the narrator says so, the song follows, and
+the friends met take turns dancing. From sunset on no party starts; one earned while the
+screen is black by day waits for the next key.
+
+**Classic** (`mode = "classic"`) is the busy pond, and the list below, *The sound* and *The
+pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
+add the line. The stage is unverified on device.
+
 - **Letters** → giant colored letter + burst + **an animal for every letter** (+ spoken letter)
 - **Numbers** → that many shapes pop in, count-along (+ spoken number)
 - **Space** → confetti storm · **Enter** → fireworks · **Arrows** → shove Pip the frog
@@ -20,6 +33,10 @@ exit the app, reach the OS, or trigger anything unexpected.
 **Parent escape hatch: hold BOTH Shifts + Backspace for 5 seconds.** A small
 progress bar appears bottom-right while you hold. The app exits cleanly and
 stays exited until you `sudo systemctl start lilypad` (or reboot).
+
+**Goodnight gesture (stage only): hold BOTH Shifts + Enter for 2 seconds.** It starts
+the sunset early, or a new day once it is night. A party already playing its song
+finishes first; one whose song has not started yet ends there.
 
 Docs: [RESEARCH.md](RESEARCH.md) · [PLAN.md](PLAN.md) · [BOM.md](BOM.md) ·
 [VERIFY.md](VERIFY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/ART_BIBLE.md](docs/ART_BIBLE.md)
@@ -115,7 +132,7 @@ playing over it lands in tune.
 
 ## The pond
 
-The default look is a painted, moonlit pond (the "Moonlit Gouache" style in
+The classic look is a painted, moonlit pond (the "Moonlit Gouache" style in
 [docs/ART_BIBLE.md](docs/ART_BIBLE.md)); the art was AI-generated and every file is
 credited in the `CREDITS.md` beside it under `src/lilypad/assets/`.
 
@@ -185,10 +202,30 @@ prevent. If you want the backlight off too, use the monitor's own power saving.
 ## Configuration
 
 Edit `/etc/lilypad/config.toml` (dev mode uses `./config.toml`), then
-`sudo systemctl restart lilypad`:
+`sudo systemctl restart lilypad`. The `effects` and `scene` settings mostly shape the
+classic pond. On the stage:
+
+- It always speaks with the recorded narrator, whatever `audio.voice` says.
+- Its only music is the party: `music.tunes = "off"` means no parties, and every other value
+  means the party reward (a changed value is logged once at start).
+- `audio.phrases`, `lighting.mirror_animals` and `display.idle_timeout` do nothing.
+- `music.party_show` only decides whether the party's dance follows the song's beat map; off,
+  it keeps a steady half-second beat.
+- `music.key_notes` (the quiet key tap), `audio.count_aloud`, `audio.mute` and `scene.lily`
+  act as described below.
+- A bad `[stage]` value stops the start with an error. In classic mode it is one warning and
+  the `[stage]` defaults are used.
 
 | Setting | Default | Notes |
 |---|---|---|
+| `experience.mode` | `"classic"` if the line is absent; `"stage"` in the shipped `config.toml` | `stage` \| `classic` |
+| `stage.light` | `"day"` | `day` \| `moon` (the moonlit page from the start) |
+| `stage.wind_down_minutes` | `10.0` | engaged play before the sunset; `0` = never |
+| `stage.rest_minutes` | `30.0` | how long the screen must sleep before a new day |
+| `stage.hold_seconds` | `6.5` | how long a friend stays after the last press |
+| `stage.word` | `true` | print the friend's name |
+| `stage.goodnight_combo` | `["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]` | parent's goodnight / new-day gesture; at least 2 different keys, named as in `escape.combo` (a misspelled name never matches) |
+| `stage.goodnight_hold` | `2.0` | seconds the gesture is held |
 | `audio.mute` | `false` | `true` = fully silent |
 | `audio.volume` | `0.65` | keypress cue level, 0–1 |
 | `audio.voice` | `"narrator"` | `narrator` (recorded clips) \| `espeak` (robot voice, the old behaviour) |

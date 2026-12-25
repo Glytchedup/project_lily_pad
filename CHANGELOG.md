@@ -6,6 +6,33 @@ pre-1.0, so everything lands under Unreleased until first on-device verification
 
 ## [Unreleased]
 
+### Added (2026-12-25, the stage; exploratory branch `explore/toddler-first-redesign`)
+Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D45 to D48.
+
+- **The shipped config now starts the stage.** `config.toml` sets `[experience] mode = "stage"`: one page of a board book by daylight, where one key brings one friend. `stage.light = "moon"` gives the moonlit look, `[experience] mode = "classic"` gives the pond, and `config.legacy.toml` (now `mode = "classic"` by name) behaves as before. `install.sh` keeps an existing `/etc/lilypad/config.toml`, and a config with no `[experience]` table stays classic, so a Pi that is already set up needs the line added.
+- **Play now has an end.** After `stage.wind_down_minutes` of engaged play (default 10; 0 turns it off) the sun sinks and turns amber over a minute, friends come up sleepy, softly named and without their own sound, the page says "night night", the narrator says goodnight to the last friend and the screen goes dark. Keys then only wake the night page. A new day starts after the screen has slept `stage.rest_minutes` (30), or on the parent's gesture: both Shifts + Enter held 2 s, which also starts the sunset early.
+- **What a press does.** Every key opens a daisy and sounds a quiet tap. A letter (or F7 to F12, each a fixed dinosaur) brings one large friend up in front of the sun, prints its name once, speaks it, plays the animal's own sound, then is quiet. Space makes Pip hop, the arrows nudge him and Enter makes Lily wave. There are no letter glyphs, particles, album, storybook, attract loop or chaos mode.
+- **Peekaboo.** The same key again ducks the friend behind the bank and pops it up with its sound.
+- **A palm slap** gets one soft answer: a bob, Pip's happy face and a low thud. For a moment afterwards a lone key waits briefly to show it is a deliberate poke.
+- **Counting.** A digit (0 means ten) pops up that many ducklings one at a time, counted aloud.
+- **A calm party.** Eight different animals still earn a song. The friends met so far take turns in front of the sun while Pip and Lily dance: no meter, no fireworks, no flashing.
+- **Keyboard lights.** A steady dim cream, a coral glow on the key pressed, the friend's key softly lit, dim amber from dusk, off at goodnight.
+- **Settings.** `[experience] mode` and the `[stage]` table: `light`, `wind_down_minutes`, `rest_minutes`, `hold_seconds`, `word`, `goodnight_combo`, `goodnight_hold`.
+- **Art and narration.** `assets/stage` holds the cast at about twice the painted size, the day and night page, the grassy bank, daisies and a duckling; `assets/voice/night` holds the goodnight lines. AI-generated, credited per file.
+- **Tools.** `tools/art/filmstrip.py` films presses through the app's own pipeline (`--mode classic|stage`); `tools/art/stage_pack.py` (with `stage_eyes.py`) and `tools/art/stage_page.py` write the stage kit.
+
+### Fixed (2026-12-25, the stage, after two rounds of review)
+Checked on the desktop only.
+
+- **The party.** The narrator's line comes first and the track waits for it, 8 s at most; a line that cannot start within 4 s is not said, and nothing cuts it. While it sounds, a letter brings its friend silently and a digit only gets its daisy and tap. No party starts from dusk on or on a black screen: from dusk friends earn nothing and a party that falls due is dropped; on a black screen by day it is held until a key wakes the screen. The first friend of a new day counts.
+- **Voices.** The narrator and the friend's own sound each have two mixer channels and cross-fade over 80 ms. A clip starts when it is asked for, so a long frame no longer loses a counted number or delays the party's closing line.
+- **Presses.** At most two figures are on the page at once. A key held back after a slap acts before the next key, the first duckling shows its head over the lip on its first frame, and a key on the frame that ends the goodnight fade shows the night page.
+- **Goodnight and lights.** The parent gesture counts only while its keys are seen held. Keys hit fast at goodnight stay no brighter than the fade allows.
+- **Settings.** The party is the stage's only music and the packaged narrator always speaks. A bad `[stage]` value is an error in stage mode and a warning otherwise. `stage.goodnight_combo` names are stripped, must not be empty and need two different keys.
+- **The word on the bank.** The bank's face is deepened below its lit lip, so the cream word reaches a contrast of at least 4.7 (from 3.7). Open daisies sit below the descenders.
+- **Pictures.** The pig stands behind the lip without a floating straight edge. The bear and the lion shut both eyes, and the blink patches follow the eyes, without rectangle edges. Friends, words and companions dim in five levels through the middle of dusk and come back the same way at dawn.
+- **Tests.** Acceptance, soak and degrade tests through the real loop, pins for single constants and sound cues, and tests for the look (`tests/stage/`, `tests/tools/test_stage_eyes.py`). `LILYPAD_SOAK_MINUTES` (default 8) lengthens the soak's sessions and `LILYPAD_SOAK_SEEDS` (default `0-3`, a range) picks them.
+
 ### Changed (2026-12-24, the Today's play card, redrawn; exploratory branch `explore/todays-play-redesign`)
 Not yet on the Pi. Checked on the desktop only; the on-device items are in `VERIFY.md`.
 

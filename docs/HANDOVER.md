@@ -36,7 +36,7 @@ Dave wanted a big visual upgrade of the toddler app on the Raspberry Pi: painted
 
 1. **Ask Dave which follow-up he wants first.** Nothing is broken. The candidates are:
    - **Frame rate:** an A/B of `effects.fx_style = "glow"` on the Pi.
-     - Use `python -m lilypad.bench --scenario party --display --config <temp copy>`, so `/etc` stays untouched.
+     - Use `python -m lilypad.bench --mode classic --scenario party --display --config <temp copy>`, so `/etc` stays untouched.
      - It stops the app, so ask Dave first, and use `pi_run.ps1 -Restart`.
    - **Port features from `worktree-improvements-and-testing` (PR #4).** Do them one feature at a time with tests, in this order:
      1. `--doctor`

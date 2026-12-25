@@ -252,7 +252,7 @@ audio. `kill -USR1` produced `/run/lilypad/frame.png`, showing the painted pond,
 **Fireworks keep 60 fps**
 - [ ] During a party (sky bursts every 0.8 s, a bigger burst each bar) hold a
       few letters and watch for stutter. Stop the service, then
-      `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --scenario party --display`
+      `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --mode classic --scenario party --display`
       (also `--scenario heavy` and `--scenario parade`): the report's p95 frame time
       is under 16.7 ms. The dev box measures about 7 ms for `party`.
       _2026-11-26, Pi 5 at 1920x1080 over KMSDRM with the shipped config: misses._
@@ -306,6 +306,77 @@ audio. `kill -USR1` produced `/run/lilypad/frame.png`, showing the painted pond,
 - [ ] Keyboard lights follow walking animals and the party beat.
 - [ ] `--config config.legacy.toml` (or `effects.animal_art = "traced"`,
       `scene.world = "drawn"`, `audio.voice = "espeak"`) restores the classic look.
+
+## 7d. The stage
+
+The shipped `config.toml` sets `[experience] mode = "stage"`, but `install.sh` keeps an
+existing `/etc/lilypad/config.toml`. Nothing here has run on a Pi yet. Where a number is
+given it is a starting guess, not a measurement: record the real one and fix this file.
+
+**Turning it on**
+- [ ] `/etc/lilypad/config.toml` has `[experience]` with `mode = "stage"` (add it on a Pi
+      that is already set up; unlock the card first if the overlay is on), then restart.
+      The daylight page appears, and the journal has a `stage ready at 1920x1080` line with
+      no `Ignoring ...`, `No painted ...` or `No stage Pip` warnings.
+
+**Frame time and memory (Pi 5 with 1 GB)**
+- [ ] 1080p60 holds while friends rise, duck and leave, during a party and while ducklings
+      are counted: no visible stutter. Stop the service, then
+      `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --mode stage --scenario busy --display --config /etc/lilypad/config.toml`
+      (also `--scenario party` and `--scenario evening`): record the median, p99 and max frame
+      time and `picture_bytes_total`.
+- [ ] The six-second fade to black at goodnight is smooth. It is one whole-screen multiply
+      pass per frame, the only one the stage makes.
+- [ ] Dusk repaints the page once a second for a minute, and a dawn six times in three
+      seconds. On the dev box one repaint took 7 to 10 ms and the one that opens goodnight
+      about 20 ms; a Pi will be slower. In the `evening` report read `phase_frame_ms` and the
+      worst frame, and watch a friend rise during dusk: if it stutters, the repaint needs
+      spreading over frames (`StageArt.compose`).
+- [ ] Note the `pictures hold N MB` figure from the `stage ready` line (about 100 to 125 MB
+      expected). After real play, including a party and a goodnight, record the RSS and
+      `free -m` as in §7c (classic measured about 370 MB RSS idle). No swap, no OOM lines.
+
+**The page and the sound**
+- [ ] In a lit room, on the real monitor, the daylight page is comfortable to look at:
+      neither dim nor glaring. `stage.light = "moon"` still reads in the evening.
+- [ ] The key tap is quiet, the friend's name is clear, its own sound follows after a short
+      gap and is softer than in classic (6 dB down), and then the room is silent.
+- [ ] Bringing up another friend mid-word, or mid-moo, cross-fades the voices over 80 ms:
+      listen for a click.
+- [ ] A palm slap gives one low thud and at most one name.
+- [ ] On the real monitor (Linux font metrics), open daisies stay clear of the tails in "pig",
+      "giraffe" and "night night".
+
+**The party**
+- [ ] Meet 8 different animals. The narrator's party line is heard whole, then the song starts
+      (3 to 8 s after the party begins), and friends take turns with no fireworks or flashing.
+      The closing line follows the song.
+- [ ] While the party line sounds, a letter brings its friend without a word and a digit only
+      opens its daisy and taps.
+- [ ] A held party. The shipped timings cannot reach it (the 120 s gap ends before the 300 s
+      screen sleep), so stop the service and run with a temporary copy of the config that has
+      `music.reward_animals = 2` and `display.sleep_timeout = 30`
+      (`sudo /opt/lilypad/venv/bin/python -m lilypad --kiosk --config /tmp/held.toml`). Meet 2
+      animals and let that party finish, meet 2 different animals straight away, and leave the
+      keyboard until 2 minutes after the first party ended. The screen stays black and silent; Space wakes it
+      and the party starts. Exit with the escape
+      combo, then `sudo systemctl start lilypad`.
+
+**Keyboard lights**
+- [ ] Steady dim cream at rest; coral on a pressed key, fading; the friend's key stays
+      softly lit; amber at dusk; off at goodnight and while the screen sleeps.
+
+**Goodnight**
+- [ ] Both Shifts + Enter held 2 s on the real keyboard (the evdev path) starts the sunset;
+      the same hold at night starts a new day, which dawns over about three seconds. A shorter
+      hold does nothing.
+- [ ] In a real sitting the sunset arrives after about `wind_down_minutes` of play, waits
+      for the page to be empty, and ends in "night night" and a dark screen. Watch how the
+      child takes it.
+- [ ] A friend called during dusk is named softly, with no animal sound after. At goodnight
+      the narrator says "Night night, <friend>." once, at a calm level.
+- [ ] A key on the dark screen shows the night page with nothing spoken, and it goes dark
+      again after about 20 s. After `rest_minutes` asleep a key brings the day back.
 
 ## 8. Escape hatch + service behavior
 
