@@ -1984,3 +1984,12 @@ def test_the_figures_keep_clear_of_the_moon_and_shrink_no_more_than_that_takes(m
     # two per cent at a time: the first step or two is enough, never a jump of five
     assert any(face is steps[0] for _, face in shrunk_for_the_moon) or size != BIG
     assert all(face in steps for _, face in shrunk_for_the_moon)
+
+
+def test_a_card_too_small_for_a_pixel_per_gap_draws_none_and_says_so():
+    stats = play(*[(5, 4)] * 38)
+    small = playcard._Ribbon(playcard._Page(pygame.Surface((160, 90)), None), stats)
+    assert not small.broken and small.gap == 0 and "gap" not in small.note
+    big = playcard._Ribbon(playcard._Page(pygame.Surface(BIG), None), stats)
+    assert big.broken and big.gap > 0
+

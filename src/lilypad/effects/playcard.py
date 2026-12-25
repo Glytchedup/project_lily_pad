@@ -589,7 +589,7 @@ class _Ribbon:
         # A gap has to be seen from across the room. When there are more breaks than gaps that
         # wide can fit (or the stats kept only the newest of them) none is drawn, and the
         # heading says so instead of promising a gap for every stop.
-        self.broken = (0 < len(cuts) <= (RIGHT - LEFT) // 4 // 10
+        self.broken = (0 < len(cuts) <= min((RIGHT - LEFT) // 4 // 10, full // 4)   # and a pixel for each
                        and self.sittings == len(cuts) + 1 == len(kept))
         apart = self.broken or (not cuts and len(kept) == 1)
         if not self.broken:

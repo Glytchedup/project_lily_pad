@@ -1722,3 +1722,18 @@ def test_a_combo_key_pressed_again_in_one_poll_counts_its_first_press_at_once():
     play.finish({"LEFTSHIFT"})                             # the second is the exit's
     assert stats.presses == 1
 
+
+def test_a_combo_key_the_line_outgrew_is_play_and_an_exit_does_not_take_it_back(monkeypatch):
+    from lilypad import stats as module
+    monkeypatch.setattr(module, "MAX_WAITING", 4)
+    stats = PlayStats()
+    play = ComboFilter(stats, ("LEFTSHIFT", "RIGHTSHIFT", "BACKSPACE"))
+    play.on_action(classify("LEFTSHIFT"), 0.0)             # leaned on, and never let go
+    for i in range(6):
+        play.on_action(classify("A"), 1.0 + i)
+    assert stats.presses == 7                              # the line overflowed: the Shift was play
+    play.on_action(classify("RIGHTSHIFT"), 10.0)
+    play.on_action(classify("BACKSPACE"), 10.0)
+    play.finish({"LEFTSHIFT", "RIGHTSHIFT", "BACKSPACE"})
+    assert stats.presses == 7 and stats.time_played == pytest.approx(6.0)
+
