@@ -2,14 +2,18 @@
 
 import collections
 import dataclasses
+import inspect
+import logging
+import math
 import random
+import time
 import types
 
 import pygame
 import pytest
 
 from lilypad import stats as stats_module
-from lilypad.effects import album, animal_art, animal_specs, painted, playcard
+from lilypad.effects import album, animal_art, animal_specs, painted, playcard, typeface
 from lilypad.effects.animals import ANIMAL_LETTERS
 from lilypad.input.mapper import classify
 from lilypad.stats import PlayStats
@@ -727,8 +731,101 @@ def test_a_tent_is_placed_within_its_sitting_not_along_total_time(marks, offset)
     r = ribbon(stats)
     check_tents(marks, r, lengths, parties)
     (tent,) = rects(drawn(marks, r, playcard._bars), "tent")
-    left, right = r.runs[20]
-    assert abs(tent.left - (left + offset / 300 * (right - left))) <= r.pitch + 1
+    a, b = tent_columns(r, 20, offset, 2)
+    assert (tent.left, tent.right) == (r.at(a, True), r.at(b))
+
+
+def tent_columns(r, sitting, offset, seconds):
+    """The columns a party touches: from the one it starts in to the one it ends in, at least one,
+    never past its sitting."""
+    low, high = r.bounds[sitting], r.bounds[sitting + 1]
+    a = min(high - 1, low + int(offset // r.per))
+    return a, min(high, max(a + 1, low + math.ceil((offset + seconds) / r.per)))
+
+
+def partied(seed):
+    """Several sittings with whole-second presses; in some, one party each, all of one length."""
+    rng = random.Random(seed)
+    seconds = rng.randint(1, 40)
+    sittings, parties = [], []
+    for i in range(rng.randint(2, 9)):
+        length = rng.randint(100, 900) * (6 if seed % 4 == 0 else 1)
+        sittings.append(sorted({0, length, *range(0, length, rng.randint(3, 20))}))
+        if i == 0 or rng.random() < 0.6:
+            parties.append((i, rng.randint(0, length - seconds - 1), seconds))
+    stats = built([[float(t) for t in times] for times in sittings],
+                  [(i, float(at), float(n)) for i, at, n in parties])[0]
+    return stats, sittings, parties
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_every_press_made_during_a_party_stands_under_its_tent(monkeypatch, marks, seed):
+    """Up to, not including, the party's last instant: see the test of that instant below."""
+    stats, sittings, parties = partied(seed)
+    r = ribbon(stats)
+    assert r.broken and len(r.tents) == len(parties)
+    tents = [(t.left, t.right) for t in rects(drawn(marks, r, playcard._bars), "tent")]
+    assert tents == r.tents
+    bars = [x for x, _ in bar_columns(monkeypatch, r)]
+    widths = []
+    for (i, at, seconds), (a, b) in zip(parties, tents):
+        assert inside(r.runs[i], a, b)                          # never out of its sitting
+        first, last = tent_columns(r, i, at, seconds)
+        assert (a, b) == (r.at(first, True), r.at(last))
+        widths.append(last - first)
+        assert round((b - a) / r.pitch) == last - first
+        during = [t for t in sittings[i] if at <= t < at + seconds]
+        for t in during:
+            column = r.bounds[i] + int(t // r.per)
+            assert r.values[column] > 0
+            x = r.at(column, True) + round((r.pitch - r.thick) / 2)
+            assert x in bars and a <= x and x + r.thick <= b, (t, at, seconds)
+    assert max(widths) - min(widths) <= 1                       # equal parties, near equal tents
+
+
+def test_the_party_sessions_put_presses_under_tents_in_grouped_columns():
+    """Or the test above proves less than it says."""
+    seen = [(partied(seed), ribbon(partied(seed)[0])) for seed in SEEDS]
+    assert any(r.per > stats.bucket_seconds for (stats, _, _), r in seen)
+    assert sum(any(at <= t < at + n for t in sittings[i]) for (_, sittings, parties), _ in seen
+               for i, at, n in parties) > 40
+
+
+def test_a_tent_stops_where_its_party_does():
+    """A party is the time up to its last instant: a press made on that instant, when it is also
+    a column's edge, opens the column after the tent."""
+    r = ribbon(built([every(5, 30)], [(0, 10.0, 10.0)])[0])
+    ((a, b),) = r.tents
+
+    def bar(t):
+        return r.at(int(t // r.per), True) + round((r.pitch - r.thick) / 2)
+
+    assert a <= bar(10) and bar(15) + r.thick <= b         # every press while the music played
+    assert bar(20) >= b                                    # and not the one made as it stopped
+
+
+def test_a_tent_never_leaves_its_sitting_even_for_a_span_that_would():
+    """The stats never report a party past its sitting's end, so only a stand-in can."""
+    stats = built([every(5, 100), every(5, 100)])[0]
+
+    def timeline(bins=48):
+        line = stats.timeline(bins)
+        (edge,) = line.breaks
+        return dataclasses.replace(line, parties=((edge - 0.05, edge + 0.02),))
+
+    names = ("time_played", "presses", "longest_streak", "sittings", "bucket_seconds", "press_runs")
+    over = types.SimpleNamespace(timeline=timeline, parties=1, **{n: getattr(stats, n) for n in names})
+    r = ribbon(over)
+    ((a, b),) = r.tents
+    assert inside(r.runs[0], a, b) and b == r.runs[0][1]
+
+
+# a start, then an end, that lands a float's hair off its column's edge
+@pytest.mark.parametrize("first,second,offset", [(20, 35, 10), (20, 65, 35)], ids=["start", "end"])
+def test_a_tent_on_a_columns_edge_is_not_widened_by_rounding(first, second, offset):
+    r = ribbon(built([every(5, first), every(5, second)], [(1, float(offset), 5.0)])[0])
+    a, b = tent_columns(r, 1, offset, 5)
+    assert b - a == 1 and r.tents == [(r.at(a, True), r.at(b))]
 
 
 @pytest.mark.parametrize("sitting", [0, 1])
@@ -1158,24 +1255,18 @@ def test_a_narrow_bracket_is_keyed_on_the_heading_line(demo, marks, said, strict
     assert heading_right < r.key_at and found[1].right <= playcard.RIGHT
 
 
-@pytest.mark.parametrize("span,side", [((150, 190), "after"), ((900, 1000), "after"),
-                                       ((1700, 1770), "before")])
-def test_with_no_room_in_the_heading_the_words_go_beside_the_bracket(marks, said, span, side):
+@pytest.mark.parametrize("span", [(150, 190), (900, 1000), (1700, 1770)])
+def test_a_bracket_with_no_room_for_a_word_anywhere_is_drawn_bare(marks, said, span):
+    """Nothing is written beside it: the old words next to the bracket are gone."""
     r = ribbon(session([0, 1, 100, 120]))
-    r.inline, r.key_at, r.span = False, None, span
+    r.inline, r.valued, r.key_at, r.span = False, False, None, span
     said.clear()
     made = drawn(marks, r, playcard._callouts)
-    found = rects(made, "longest")
-    assert words(said, "longest") == ["Longest stretch ", playcard.format_duration(r.streak)]
+    assert not rects(made, "longest") and words(said, "longest") == []
     a, b = span
-    near, far = found[0].left, found[1].right
-    if side == "after":
-        assert near >= b and far <= playcard.RIGHT
-    else:
-        assert far <= a and near >= playcard.LEFT
-    tie = (b, near) if side == "after" else (far, a)          # a short rule joins words to bracket
-    assert any(tie[0] <= s.left and s.right <= tie[1] and s.w > 1 and s.h <= 2
-               for s in rects(made, "span")), (tie, rects(made, "span"))
+    rule, left, right = rects(made, "span")
+    assert (rule.left, rule.right) == (a, b) and (left.left, right.right) == (a, b)
+    assert left.h == right.h > rule.h
 
 
 def long_sittings():
@@ -1198,32 +1289,98 @@ def two_short_sittings():
 GAPS = "with a gap wherever play stopped"
 
 
-@pytest.mark.parametrize("make,size,inline,keyed,note", [
-    (lambda: play((600, 3), (100, 3)), BIG, True, False, GAPS),      # in its own bracket
-    (two_short_sittings, BIG, False, True, GAPS),                    # keyed after the whole heading
-    (long_sittings, BIG, False, True, ""),                           # keyed once the context gives way
-    (two_short_sittings, (160, 90), False, False, GAPS),             # beside the bracket
-], ids=["inline", "key", "key, note dropped", "beside"])
-def test_where_the_longest_stretch_is_written(marks, said, strict, make, size, inline, keyed, note):
+def stretches(*lengths):
+    """Two sittings, ``(seconds, step)`` each."""
+    return lambda: play(*lengths)
+
+
+SHORT_FIVE_TWO = stretches((5, 1), (2, 1))
+
+# Each found by searching sessions of two sittings and the card sizes for that outcome.
+# ``(session, card size, what the heading says about the gaps)``
+OUTCOMES = {
+    "inline": [(stretches((600, 3), (100, 3)), BIG, GAPS), (stretches((5, 1), (600, 3)), (160, 90), "")],
+    "valued": [(SHORT_FIVE_TWO, BIG, GAPS), (SHORT_FIVE_TWO, SIZE, GAPS), (SHORT_FIVE_TWO, (800, 1000), GAPS),
+               (stretches((5, 1), (50, 1)), (160, 90), "")],
+    "key": [(stretches((5, 1), (5, 1)), BIG, GAPS), (stretches((5, 1), (5, 1)), SIZE, GAPS),
+            (stretches((5, 1), (5, 1)), SMALL, GAPS), (two_short_sittings, BIG, GAPS)],
+    "key, note dropped": [(long_sittings, BIG, ""), (long_sittings, SIZE, ""), (SHORT_FIVE_TWO, (320, 240), "")],
+    "bare": [(SHORT_FIVE_TWO, (160, 90), ""), (SHORT_FIVE_TWO, (96, 54), ""), (long_sittings, (200, 112), ""),
+             (long_sittings, (248, 139), GAPS)],      # no room for the key either way: the note stays
+}
+# inline, valued, keyed, "longest" on the heading and on the bracket, "span" marks in the key
+# and on the bracket
+EXPECTED = {
+    "inline": (True, False, False, [], ["words", "value"], 0, 4),
+    "valued": (False, True, True, ["Longest stretch"], ["value"], 3, 4),
+    "key": (False, False, True, ["Longest stretch", "value"], [], 3, 3),
+    "key, note dropped": (False, False, True, ["Longest stretch", "value"], [], 3, 3),
+    "bare": (False, False, False, [], [], 0, 3),
+}
+
+
+@pytest.mark.parametrize("outcome,make,size,note", [(o, *row) for o, found in OUTCOMES.items() for row in found],
+                         ids=[f"{o}-{row[1][0]}x{row[1][1]}-{i}" for o, found in OUTCOMES.items()
+                              for i, row in enumerate(found)])
+def test_where_the_longest_stretch_is_written(marks, said, strict, outcome, make, size, note):
+    inline, valued, keyed, on_head, on_bracket, key_marks, bracket_marks = EXPECTED[outcome]
     stats = make()
-    r = playcard._Ribbon(playcard._Page(pygame.Surface(size), None), stats)
-    assert (r.broken, r.inline, r.key_at is not None, r.note) == (True, inline, keyed, note)
+    page = playcard._Page(pygame.Surface(size), None)
+    r = playcard._Ribbon(page, stats)
+    assert (r.broken, r.inline, r.valued, r.key_at is not None) == (True, inline, valued, keyed)
+    assert r.note == note
     assert r.head == playcard._presses(stats.presses) + ("," if note else "")
-    playcard.build_card(size, stats)
-    heading = words(said, "heading")
-    assert heading[0] == r.head
-    if size == BIG:                                   # smaller cards: see the comma test below
-        assert (GAPS in heading) is bool(note)
-    worded, found = longest_marks(marks, said)
-    assert len(worded) == 1 and len(found) == 2
-    assert all(pygame.Rect((0, 0), size).contains(rect) for rect in found)
-    on_the_heading = [rect.bottom < size[1] / 2 for rect in found]
-    assert on_the_heading == [keyed] * 2
-    if inline:
-        assert all(inside(r.span, rect.left, rect.right) for rect in found)
-    elif not keyed:
-        a, b = r.span
-        assert found[0].left >= b or found[-1].right <= a
+    value = playcard.format_duration(stats.longest_streak)
+    named = {"words": "Longest stretch ", "value": value}
+
+    for section, expected, spans in ((playcard._axis, on_head, key_marks),
+                                     (playcard._callouts, on_bracket, bracket_marks)):
+        said.clear()
+        made = drawn_at(marks, page, r, section)
+        assert words(said, "longest") == [named.get(word, word) for word in expected]
+        found = rects(made, "longest")
+        assert len(found) == len(expected)
+        assert all(pygame.Rect((0, 0), size).contains(rect) for rect in found)
+        assert len(rects(made, "span")) == spans
+        if section is playcard._axis:
+            assert all(rect.bottom < size[1] / 2 for rect in found + rects(made, "span"))
+            if keyed:                                 # the little bracket comes before its words
+                assert all(r.key_at <= s.left and s.right <= found[0].left for s in rects(made, "span"))
+        else:
+            assert all(inside(r.span, s.left, s.right) for s in rects(made, "span"))
+            assert all(inside(r.span, rect.left, rect.right) for rect in found)
+
+
+def drawn_at(marks, page, r, section):
+    marks.clear()
+    section(page, r)
+    return list(marks)
+
+
+@pytest.mark.parametrize("size", [BIG, SIZE, (800, 1000), SMALL], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_rule_shows_on_both_sides_of_whatever_is_in_the_bracket(marks, size):
+    """Across many bracket widths: what is written in the break leaves a rule at either end."""
+    seen = set()
+    for short in range(2, 100, 3):
+        for stats in (play((5, 1), (short, 1)), play((600, 3), (short * 7, 3))):
+            page = playcard._Page(pygame.Surface(size), None)
+            r = playcard._Ribbon(page, stats)
+            if not (r.inline or r.valued):
+                continue
+            made = drawn_at(marks, page, r, playcard._callouts)
+            found = rects(made, "longest")
+            before, after = rects(made, "span")[:2]
+            least = page.n(20 if r.inline else 8)
+            assert before.w >= least and after.w >= least, (short, r.inline, before, after)
+            assert before.right < found[0].left and after.left > found[-1].right
+            seen.add((r.inline, r.valued))
+    assert len(seen) == 2
+
+
+def test_a_figure_in_the_bracket_always_has_its_key():
+    """With no room in the heading to say what it measures, the figure is left out too."""
+    r = playcard._Ribbon(playcard._Page(pygame.Surface((96, 54)), None), play((5, 1), (100, 1)))
+    assert r.span is not None and not r.inline and not r.valued and r.key_at is None
 
 
 def heading_line(said, size, stats):
@@ -1242,11 +1399,60 @@ def test_a_comma_is_followed_by_its_context_at_every_supported_size(demo, said, 
         assert not line[0].endswith(",") or len(line) == 2, line
 
 
-@pytest.mark.xfail(strict=True, reason="DEFECT: a card too small for the context still writes the comma "
-                                       "that leads into it")
+CARDS = (*SIZES, (240, 135), (200, 112), (160, 90), (96, 54))
+
+
 def test_a_heading_without_room_for_its_context_has_no_comma(said):
     (line,) = heading_line(said, (160, 90), two_short_sittings())
     assert not line.endswith(",")
+
+
+@pytest.mark.parametrize("size", CARDS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_comma_is_written_exactly_when_the_context_is_drawn(demo, said, size):
+    for stats in [demo[n] for n in DEMOS if n != "zero"] + [two_short_sittings(), long_sittings()]:
+        line = heading_line(said, size, stats)
+        assert line[0].endswith(",") == (len(line) == 2), line
+        r = playcard._Ribbon(playcard._Page(pygame.Surface(size), None), stats)
+        assert bool(r.note) == (len(line) == 2) and r.head == line[0]
+
+
+# widths at which the count, comma, gap and context end exactly on the page's edge
+@pytest.mark.parametrize("make,width", [(lambda: short_sittings(50, presses=6), 198),
+                                        (two_short_sittings, 222), (long_sittings, 248)],
+                         ids=["198", "222", "248"])
+def test_a_context_that_fits_to_the_pixel_is_kept(make, width):
+    stats = make()
+
+    def timeline(bins=48):                  # no longest stretch: nothing else competes for the heading
+        return dataclasses.replace(stats.timeline(bins), longest=None)
+
+    names = ("time_played", "presses", "longest_streak", "sittings", "bucket_seconds", "press_runs")
+    plain = types.SimpleNamespace(timeline=timeline, parties=0, **{n: getattr(stats, n) for n in names})
+    page = playcard._Page(pygame.Surface((width, width * 9 // 16)), None)
+    r = playcard._Ribbon(page, plain)
+    face = page.font("heading", playcard.HEAD)
+    end = r.x0 + face.size(playcard._presses(stats.presses) + ",")[0] + face.size(" ")[0] + page.n(3)
+    note = GAPS if r.broken else "with the pauses closed up"
+    assert end + face.size(note)[0] == page.x(playcard.RIGHT)            # the case is real
+    assert r.span is None and r.note == note and r.head.endswith(",")
+
+
+@pytest.mark.parametrize("fonts", ["shipped", "fallback"])
+def test_the_comma_keeps_to_its_context_at_every_width(said, tmp_path, fonts):
+    root = None if fonts == "shipped" else tmp_path
+    sessions = [two_short_sittings(), short_sittings(50, presses=6)]
+    dropped = kept = 0
+    for width in range(64, 1500, 3):
+        for stats in sessions:
+            page = playcard._Page(pygame.Surface((width, width * 9 // 16)), root)
+            r = playcard._Ribbon(page, stats)
+            said.clear()
+            page.heading(r.head, r.note, r.x0, page.y(playcard.RIBBON_HEAD_Y), page.x(playcard.RIGHT) - r.x0)
+            line = words(said, "heading")
+            assert line[0].endswith(",") == (len(line) == 2), (width, line)
+            dropped += len(line) == 1
+            kept += len(line) == 2
+    assert dropped and kept
 
 
 # --- wording ------------------------------------------------------------------
@@ -1259,22 +1465,52 @@ def test_one_press_is_one_bar_on_a_still_line(marks, said, strict):
     assert words(said, "tick") == [] and "hello" in [layer.name for layer in build.layers]
 
 
-@pytest.mark.parametrize("times,context", [
-    ([0], "and then all was still"),
-    ([0, 0], "too brief to time"),
-    ([0, 100], "too brief to time"),
-    ([0] * 7, "too brief to time"),
-    ([100 * i for i in range(7)], "too brief to time"),
+STILL = ("and then all was still", "of play, a quick hello")
+AT_ONCE = ("all at once", "of play, a quick hello")
+APART = ("in moments a minute or more apart", "of play, only a press now and then")
+
+
+def assert_still_line(marks, said, presses, wording):
+    context, sentence = wording
+    assert words(said, "sentence") == [sentence]
+    assert words(said, "heading")[:2] == [playcard._presses(presses), context]
+    (ground,), (bar,) = rects(marks, "ground"), rects(marks, "press")
+    assert (ground.left, ground.w) == (playcard.LEFT, 240)      # on a 1920x1080 card
+    assert bar.left == playcard.LEFT + 76                       # a third of the way, not the end
+    assert bar.bottom == playcard.BASE and ground.top == playcard.BASE + 3
+    assert not any(rects(marks, tag) for tag in ("tick", "tick mark", "end", "tent", "span", "gap"))
+
+
+@pytest.mark.parametrize("times,wording", [
+    ([0], STILL),
+    ([0, 0], AT_ONCE),
+    ([0, 100], APART),
+    ([0] * 7, AT_ONCE),
+    ([100 * i for i in range(7)], APART),
 ], ids=["one", "two at once", "two apart", "seven at once", "seven apart"])
-def test_presses_with_no_played_time_are_one_bar_on_a_still_line(marks, said, strict, times, context):
+def test_presses_with_no_played_time_are_one_bar_on_a_still_line(marks, said, strict, times, wording):
     stats = session(times)
     assert stats.time_played == 0 and stats.presses == len(times)
     playcard.build_card(BIG, stats)
-    assert words(said, "sentence") == ["of play, a quick hello"]
-    assert words(said, "heading")[:2] == [playcard._presses(len(times)), context]
-    assert len(rects(marks, "press")) == len(rects(marks, "ground")) == 1
-    assert rects(marks, "ground")[0].w == 320
-    assert not any(rects(marks, tag) for tag in ("tick", "tick mark", "end", "tent", "span", "gap"))
+    assert_still_line(marks, said, len(times), wording)
+
+
+def stand_in(presses, **more):
+    """Stats with no played time, holding only what a card reads."""
+    return types.SimpleNamespace(time_played=0.0, presses=presses, parties=0, sittings=0, longest_streak=0.0,
+                                 letters_found=frozenset("A"), animal_counts={}, favourite=None, **more)
+
+
+@pytest.mark.parametrize("presses,more,wording", [
+    (1, {}, STILL),
+    (2, {}, AT_ONCE),                        # nothing to tell moments apart by: one moment
+    (2, {"spread": 0.0}, AT_ONCE),
+    (2, {"spread": 0.5}, APART),
+    (1, {"spread": 500.0}, STILL),           # one press is one press, however spread the session
+], ids=["one, no spread", "two, no spread", "two, zero", "two, apart", "one, apart"])
+def test_the_wording_follows_the_spread(marks, said, strict, presses, more, wording):
+    playcard.build_card(BIG, stand_in(presses, **more))
+    assert_still_line(marks, said, presses, wording)
 
 
 @pytest.mark.parametrize("met,counts", [
@@ -1403,27 +1639,70 @@ def test_birds_hover_only_on_the_painted_wing(marks, mode, hovering):
         animal_art.set_art_mode(previous)
 
 
-@pytest.mark.parametrize("mode", ["traced", "drawn"])
-def test_a_side_on_portrait_is_the_front_square_of_the_sprite(mode):
+def crops(mode, d=480):
+    """``(name, sprite, head, scale)`` for every side-on animal resolved to ``mode``."""
     previous = animal_art._art_mode
     animal_art.set_art_mode(mode)
-    checked = 0
     try:
         for name in ANIMAL_LETTERS.values():
             if animal_art.resolved_mode(name) != mode:
                 continue
             frame = animal_art.animal_sprite(name, 256)
-            w, h = frame.get_size()
-            ink = frame.get_bounding_rect()
-            d, side = 480, min(w, h)
-            box, head = playcard._head_plan(name, d)
-            k = d / side
-            assert box == (round(ink.w * k), round(ink.h * k)), name
-            assert head == pygame.Rect(round((max(0, w - h) - ink.x) * k), round(-ink.y * k), d, d), name
-            checked += 1
+            yield name, frame, playcard._head_plan(name, d), d / min(frame.get_size())
     finally:
         animal_art.set_art_mode(previous)
-    assert checked >= 20
+
+
+def plain_front_square(frame, k, d=480):
+    w, h = frame.get_size()
+    ink = frame.get_bounding_rect()
+    return ((round(ink.w * k), round(ink.h * k)),
+            pygame.Rect(round((max(0, w - h) - ink.x) * k), round(-ink.y * k), d, d))
+
+
+def test_a_drawn_portrait_is_the_front_square_of_the_sprite():
+    seen = [(name, plan, plain_front_square(frame, k)) for name, frame, plan, k in crops("drawn")]
+    assert len(seen) >= 20
+    for name, plan, plain in seen:
+        assert plan == plain, name
+
+
+def test_a_traced_portrait_keeps_its_eye_and_moves_only_as_far_as_that_takes():
+    moved, plain = [], []
+    for name, frame, (box, head), k in crops("traced"):
+        front_box, front = plain_front_square(frame, k)
+        assert box == front_box and (head.y, head.size) == (front.y, front.size), name
+        eye = animal_specs.STENCILS[name].eye_at[0] * frame.get_width()
+        into = (eye - frame.get_bounding_rect().x) * k - head.x         # the eye, from the square's left
+        assert into >= 0.3 * head.w - 1 and into <= head.w, name
+        if head == front:
+            plain.append(name)
+        else:
+            assert head.x < front.x, name
+            assert into == pytest.approx(0.3 * head.w, abs=1), name     # no further than needed
+            moved.append(name)
+    assert "alligator" in moved and len(plain) >= 20
+
+
+def test_a_traced_eye_far_to_the_left_stops_at_the_sprites_edge(monkeypatch):
+    spec = animal_specs.STENCILS["alligator"]
+    monkeypatch.setitem(animal_specs.STENCILS, "alligator", dataclasses.replace(spec, eye_at=(0.02, 0.2)))
+    ((frame, head, k),) = [(f, plan[1], k) for name, f, plan, k in crops("traced") if name == "alligator"]
+    assert head.x == round(-frame.get_bounding_rect().x * k)
+
+
+@pytest.mark.parametrize("mode", ["painted", "drawn"])
+def test_the_stencils_eye_moves_no_other_portrait(monkeypatch, mode):
+    previous = animal_art._art_mode
+    animal_art.set_art_mode(mode)
+    try:
+        names = list(ANIMAL_LETTERS.values())
+        before = [playcard._head_plan(n, 480) for n in names]
+        for name, spec in list(animal_specs.STENCILS.items()):
+            monkeypatch.setitem(animal_specs.STENCILS, name, dataclasses.replace(spec, eye_at=(0.02, 0.2)))
+        assert [playcard._head_plan(n, 480) for n in names] == before
+    finally:
+        animal_art.set_art_mode(previous)
 
 
 # --- the painting's black edges -------------------------------------------------
@@ -1458,6 +1737,32 @@ def test_a_surface_too_small_to_mirror_is_left_alone(h):
     assert pixels(card) == before
 
 
+def mended_the_long_way(card):
+    """The same edges, mended from a copy of the whole card."""
+    w, h = card.get_size()
+    trim = max(1, math.ceil(h * 6 / 1080))
+    out = card.copy()
+    if h >= 4 * trim:
+        for k in range(trim):
+            out.blit(card, (0, k), (0, 2 * trim - 1 - k, w, 1))
+            out.blit(card, (0, h - 1 - k), (0, h - 2 * trim + k, w, 1))
+    return out
+
+
+@pytest.mark.parametrize("flags", [0, pygame.SRCALPHA], ids=["opaque", "alpha"])
+@pytest.mark.parametrize("h", [4, 5, 180, 181, 720, 1000, 1080])
+def test_mending_from_two_strips_changes_nothing(h, flags):
+    rng = random.Random(h)
+    card = pygame.Surface((7, h), flags, 32)
+    for y in range(h):
+        for x in range(7):
+            card.set_at((x, y), (rng.randrange(256), rng.randrange(256), rng.randrange(256),
+                                 rng.randrange(256)))
+    want = pixels(mended_the_long_way(card))
+    playcard._mend_edges(card)
+    assert pixels(card) == want
+
+
 def test_a_painted_backdrop_reaches_the_edges_of_the_card(demo, strict, monkeypatch):
     def framed(source, size):
         backdrop = pygame.Surface(size, pygame.SRCALPHA)
@@ -1480,3 +1785,202 @@ def test_the_entrance_timings(demo, strict, name, expected):
     layers = playcard.build_card(SIZE, demo[name]).layers
     assert {x.name: (x.start, x.duration) for x in layers} == expected
     assert [x.name for x in layers if x.wipe] == (["bars"] if "bars" in expected else [])
+
+
+# --- the column group ---------------------------------------------------------
+
+@pytest.mark.parametrize("size", [BIG, SIZE, (800, 1000), (320, 240), (160, 90)],
+                         ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_column_group_is_the_smallest_that_fits_at_any_size(size):
+    groups = set()
+    for seed in SEEDS:
+        stats, sittings = uneven(seed)
+        page = playcard._Page(pygame.Surface(size), None)
+        r = playcard._Ribbon(page, stats)
+        if not r.broken:
+            continue
+        full = page.x(playcard.RIGHT) - page.x(playcard.LEFT)
+        room = max(len(sittings), (full - r.gap * (len(sittings) - 1)) // page.n(12))
+        fine = stats.bucket_seconds
+        group = round(r.per / fine)
+        assert r.bins == sum(columns_for(sittings, fine, group)) <= room, seed
+        assert group == 1 or sum(columns_for(sittings, fine, group - 1)) > room, seed
+        groups.add(group)
+    assert len(groups) > 1
+
+
+def one_long_party():
+    """One press under a party streamed for 20 hours, then forty one-second sittings."""
+    stats = PlayStats()
+    stats.on_action(classify("a"), 0.0)
+    stats.on_party(0.0)
+    for t in range(30, 20 * 3600 + 1, 30):
+        stats.party_playing(float(t))
+    for k in range(40):
+        t = 20 * 3600 + 500.0 * (k + 1)
+        stats.on_action(classify("b"), t)
+        stats.on_action(classify("c"), t + 1.0)
+    return stats
+
+
+def test_one_huge_sitting_among_small_ones_lays_out_at_once(monkeypatch):
+    stats = one_long_party()
+    assert stats.sittings == 41 and stats.time_played == 20 * 3600 + 40
+    page = playcard._Page(pygame.Surface(BIG), None)
+    playcard._Ribbon(page, stats)                       # the fonts, once
+    took = []
+    for _ in range(5):
+        start = time.perf_counter()
+        r = playcard._Ribbon(page, stats)
+        took.append(time.perf_counter() - start)
+    assert min(took) < 0.05
+    assert r.broken and r.bounds[1] > 40 and r.per > 100 * stats.bucket_seconds
+
+    # Bisection: the columns are totted up about once per halving, not once per group tried.
+    tries = []
+
+    def counting(values, *start):
+        if inspect.isgenerator(values) and values.gi_code.co_qualname.startswith("_Ribbon.__init__"):
+            tries.append(1)
+        return sum(values, *start)
+
+    monkeypatch.setattr(playcard, "sum", counting, raising=False)
+    playcard._Ribbon(page, stats)
+    slices = int(stats.time_played // stats.bucket_seconds) + 1
+    assert 1 <= len(tries) <= slices.bit_length() + 1
+
+
+# --- time labels beside a bare bracket ----------------------------------------
+
+def axis_of(marks, said, r, span, inline=False, valued=False):
+    """The axis of ``r`` with its bracket set as given: ``(labels, tick marks)``."""
+    r.span, r.inline, r.valued, r.key_at = span, inline, valued, None
+    said.clear()
+    made = drawn(marks, r, playcard._axis)
+    return list(zip(words(said, "tick"), rects(made, "tick"))), rects(made, "tick mark")
+
+
+def overlaps(rect, span):
+    return rect.left < span[1] and rect.right > span[0]
+
+
+def test_no_time_label_is_written_over_a_bare_bracket(marks, said):
+    dropped = 0
+    for seed in SEEDS:
+        r = ribbon(seeded(seed)[0])
+        span = r.span
+        plain, ticks = axis_of(marks, said, r, None)
+        bare, bare_ticks = axis_of(marks, said, r, span)
+        assert not any(overlaps(rect, span) for _, rect in bare), seed
+        assert [t for t in plain if not overlaps(t[1], span)] == [t for t in plain if t in bare], seed
+        assert bare_ticks == ticks, seed                # every step keeps its mark
+        for how in ({"inline": True}, {"valued": True}):
+            assert axis_of(marks, said, r, span, **how) == (plain, ticks), (seed, how)
+        dropped += len(plain) - len([t for t in plain if t in bare])
+    assert dropped > 10
+
+
+def test_every_time_step_has_a_mark_and_the_ends_have_short_ones(marks, said):
+    r = ribbon(built([every(5, 300), every(5, 300)])[0])
+    written, ticks = axis_of(marks, said, r, (r.x0, r.x1))
+    assert written == [] and len(ticks) == 2 + 4        # 2, 4, 6 and 8 minutes of ten
+    start, end, *steps = ticks
+    assert start.left == r.x0 and end.right == r.x1
+    tall = steps[0].h
+    assert {t.h for t in steps} == {tall} and tall >= 2
+    assert start.h == end.h == max(1, tall // 2) < tall
+    assert {t.top for t in ticks} == {r.base + 3}
+
+
+def test_a_label_touching_a_bare_bracket_is_written(marks, said):
+    """Overlapping is what drops a label; meeting it edge to edge does not."""
+    r = ribbon(built([every(5, 300), every(5, 300)])[0])
+    plain, _ = axis_of(marks, said, r, None)
+    face = playcard._Page(pygame.Surface(BIG), None).font("text", playcard.LABEL)
+    for text, rect in plain:
+        left, right = rect.left, rect.left + face.size(text)[0]     # where the label is set
+        for span, kept in (((left - 40, left), True), ((left - 40, left + 1), False),
+                           ((right, right + 40), True), ((right - 1, right + 40), False)):
+            written, _ = axis_of(marks, said, r, span)
+            assert (text in dict(written)) is kept, (text, span)
+
+
+# --- a ribbon that cannot be laid out -----------------------------------------
+
+def test_a_ribbon_that_cannot_be_laid_out_costs_only_the_ribbon(demo, monkeypatch, caplog):
+    def broken(page, stats):
+        raise ValueError("no ribbon today")
+
+    monkeypatch.setattr(playcard, "_Ribbon", broken)
+    with caplog.at_level(logging.ERROR, logger=playcard.log.name):
+        build = playcard.build_card(SIZE, demo["typical"])
+    assert [layer.name for layer in build.layers] == ["story", "favourite", "alphabet"]
+    assert build.final().get_size() == SIZE
+    (record,) = [r for r in caplog.records if r.name == playcard.log.name]
+    assert record.exc_info[0] is ValueError
+
+
+# --- the hero figures and the moon --------------------------------------------
+
+@pytest.mark.parametrize("size", [BIG, SIZE, (800, 480)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_figures_keep_clear_of_the_moon_and_shrink_no_more_than_that_takes(monkeypatch, size):
+    """Every duration from one hour to twenty-five, a minute apart."""
+    cache, render = {}, typeface.render
+
+    def cached(face, string, colour):
+        key = id(face), string, colour
+        if key not in cache:
+            cache[key] = render(face, string, colour)
+        return cache[key]
+
+    monkeypatch.setattr(typeface, "render", cached)         # thousands of the same few strings
+    faces = []
+    real = playcard._Page.text
+
+    def text(page, tag, face, *args):
+        if tag == "hero":
+            faces.append(face)
+        return real(page, tag, face, *args)
+
+    monkeypatch.setattr(playcard._Page, "text", text)
+    page = playcard._Page(pygame.Surface(size), None)
+    moon, glow = (page.x(playcard.MOON_AT[0]), page.y(playcard.MOON_AT[1])), page.n(playcard.MOON_GLOW)
+    full = page.font("display", playcard.HERO)
+    steps = [page.font("display", playcard.HERO * (1.0 - 0.02 * j)) for j in range(1, 4)]
+    room = page.n(playcard.FIGURE.x - playcard.LEFT - 40)
+
+    def hero(value):
+        trace = []
+        monkeypatch.setattr(playcard, "TRACE", trace)
+        faces.clear()
+        playcard._hero(page, value, "of play in one sitting")
+        return [r for tag, r in trace if tag == "hero"], faces[0]
+
+    def lit(found):
+        return any(math.hypot(max(r.left, min(moon[0], r.right)) - moon[0],
+                              max(r.top, min(moon[1], r.bottom)) - moon[1]) < glow for r in found)
+
+    shrunk_for_the_moon = []
+    for minutes in range(60, 25 * 60 + 1):
+        value = playcard.format_duration(minutes * 60)
+        found, face = hero(value)
+        assert found and not lit(found), value
+        with monkeypatch.context() as open_sky:             # as it would be with all the room there is
+            open_sky.setattr(playcard, "MOON_GLOW", 0)
+            open_sky.setattr(playcard, "FIGURE", pygame.Rect(5000, 156, 262, 264))
+            wanted, biggest = hero(value)
+        assert biggest is full
+        tokens = value.split()
+        width = sum((face_.size(t)[0] + page.n(20))
+                    for t in tokens for face_ in [page.font("display", playcard.UNIT) if t.isalpha() else full])
+        if width > room:
+            continue
+        if not lit(wanted):
+            assert face is full and found == wanted, value
+        else:
+            assert face is not full, value
+            shrunk_for_the_moon.append((value, face))
+    assert shrunk_for_the_moon
+    # two per cent at a time: the first step or two is enough, never a jump of five
+    assert any(face is steps[0] for _, face in shrunk_for_the_moon) or size != BIG
+    assert all(face in steps for _, face in shrunk_for_the_moon)

@@ -11,8 +11,11 @@ D. The play ribbon: nothing about one sitting is written or drawn over a gap, ev
    gold bracket stands on one sitting, party bursts keep within the ribbon, "Start" and "End" sit at
    the ribbon's two ends, the heading line keeps to the margins, and the gaps are equal.
 
+E. What each card says about itself, pinned session by session: how the longest stretch is written,
+   where the parties are named, the time ticks, and the one short line for a session with no length.
+
 The RIBBON sessions stress the sitting-by-sitting ribbon. They get A at every size in painted mode,
-B and C at 1920x1080, and D at every size (the heading line also with no kits, for its wider fallback
+B and C at 1920x1080, and D and E at every size (the heading line also with no kits, for its wider fallback
 fonts). D runs on the thirteen older sessions too.
 
 Thirteen sessions (the six demo sessions and seven stress cases) get A and B at 1920x1080 in painted
@@ -67,7 +70,7 @@ LIKELY = ("typical", "full", "marathon", "zero", "long_names", "many_breaks")
 RIBBON = ("short_first", "short_last", "party_outlasts", "party_tail", "twelve", "forty", "forty_one",
           "forty_two", "fifty", "scattered", "single", "one_instant", "two_apart", "eleven_parties", "crowded_heading",
           "gold_first", "gold_last", "keyed_first", "keyed_last", "beside_right", "beside_left", "one_time", "six_digits",
-          "party_edges")
+          "party_edges", "valued", "bare_middle", "bare_after", "hour42", "hours224", "hours334", "party_last")
 NO_TIME = ("zero", "scattered", "single", "one_key", "one_instant")          # no measurable play, so no axis
 OTHER_SIZES = ((1280, 720), (480, 270), (800, 1000), (1024, 768))
 SIZES = (DESIGN, *OTHER_SIZES)
@@ -145,6 +148,20 @@ def _ribbon_sessions():
                                animals=(("stegosaurus", 123456), ("owl", 99999))),
         # a party of no length on the very first and the very last press of one long sitting
         "party_edges": _presses([2 * i for i in range(200)], parties=[(0, 0), (398, 0)]),
+        # sittings of 1 s and 20 s: the longest takes its figure but not the words
+        "valued": _presses([0, 1, 100, 120]),
+        # fifty sittings of 15 s, but the ninth is 20 s: its bare bracket stands on the 2 min step
+        "bare_middle": _presses([k * 300 + j * 5 for k in range(50) for j in range(5 if k == 8 else 4)]),
+        # the ninth sitting starts just after 2 min: that label's centre misses the bare bracket,
+        # its right half does not
+        "bare_after": _presses([k * 300 + j * 5 for k in range(50)
+                                for j in range({7: 5, 8: 6}.get(k, 4))]),
+        # one press every 30 s, for the hero figures that reach furthest towards the moon
+        "hour42": _presses([30 * i for i in range(205)]),
+        "hours224": _presses([30 * i for i in range(289)]),
+        "hours334": _presses([30 * i for i in range(429)]),
+        # the music starts inside a column, and ends on the session's last press
+        "party_last": _presses([5 * i for i in range(21)] + [102], parties=[(73, 29)]),
     }
 
 
@@ -267,10 +284,15 @@ def _assert_whole_card(stats, marks):
         if stats.sittings == 1 and stats.time_played >= 120:    # one long sitting names a time between them
             assert count.get("tick", 0) >= 1
         assert bool(count.get("tent")) == bool(stats.parties)
-        assert bool(count.get("longest")) == bool(stats.timeline(1).breaks)
+        # one bracket under the bars whenever play stopped: two "longest" marks, wherever they are
+        # written (two in the break; one there and one in the heading's key; or two in the key), and
+        # its strokes (four with a break; four and the key's three; three and the key's three)
+        broke = bool(stats.timeline(1).breaks)
+        assert count.get("longest", 0) == (2 if broke else 0)
+        assert count.get("span", 0) in ((4, 7, 6) if broke else (0,))
     elif stats.presses:
         # no length to draw: one mark on one short line, however many presses, and no axis
-        assert (count.get("press", 0), count.get("ground", 0)) == (1, 1)
+        assert (count.get("press", 0), count.get("ground", 0), count.get("heading", 0) >= 1) == (1, 1, True)
         assert not count.keys() & {"end", "tick", "tick mark", "gap", "tent", "span", "longest"}
 
 
@@ -290,7 +312,8 @@ def _misplaced(marks, size):
         if math.hypot(max(r.left, min(cx, r.right)) - cx, max(r.top, min(cy, r.bottom)) - cy) < GLOW * k - 1.5:
             problems.append(("in the moon's glow", tag, r))
     for (a, ra), (b, rb) in itertools.combinations(marks, 2):
-        if ra.colliderect(rb) and not any({a, b} <= pair for pair in TOUCHING):
+        # a pair lets its two kinds touch each other, not two marks of one kind
+        if ra.colliderect(rb) and not any({a, b} == pair for pair in TOUCHING):
             problems.append(("collision", a, ra, b, rb))
     return problems
 
@@ -529,7 +552,7 @@ def test_the_gold_bracket_is_as_wide_as_one_sitting(session, size):
 @pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 @pytest.mark.parametrize("session, which", [("gold_first", 0), ("gold_last", -1), ("short_first", -1),
                                             ("short_last", 0), ("beside_right", 0), ("beside_left", -1),
-                                            ("keyed_first", 0), ("keyed_last", -1)])
+                                            ("keyed_first", 0), ("keyed_last", -1), ("valued", -1)])
 def test_the_bracket_is_under_the_longest_sitting(session, which, size):
     by = _ribbon(session, size)
     ground = sorted(by["ground"], key=lambda r: r.x)[which]
@@ -585,7 +608,8 @@ def test_the_ribbon_heading_line_keeps_to_the_margins_without_colliding(session,
 
 @pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 @pytest.mark.parametrize("session", ["twelve", "crowded_heading", "beside_right", "eleven_parties",
-                                     "forty_two", "scattered", "single"])
+                                     "forty_two", "scattered", "single", "valued", "bare_middle",
+                                     "one_instant", "party_last"])
 def test_the_heading_line_holds_with_the_wider_fallback_fonts(session, size, kitless):
     _assert_heading_line(_ribbon(session, size, "painted", kitless), size)
 
@@ -596,7 +620,8 @@ def test_the_heading_line_holds_with_the_wider_fallback_fonts(session, size, kit
 GAPS = {"short_first": 1, "short_last": 1, "party_outlasts": 1, "party_tail": 1, "twelve": 11, "forty": 39,
         "forty_one": 40, "forty_two": 0, "fifty": 0, "two_apart": 0, "eleven_parties": 0,
         "crowded_heading": 11, "party_edges": 0, "gold_first": 5, "gold_last": 5, "keyed_first": 11, "keyed_last": 11, "beside_right": 29, "beside_left": 29,
-        "one_time": 1, "six_digits": 0, "typical": None, "many_breaks": 0}
+        "one_time": 1, "six_digits": 0, "typical": None, "many_breaks": 0,
+        "valued": 1, "bare_middle": 0, "hour42": 0, "hours224": 0, "hours334": 0, "party_last": 0, "bare_after": 0}
 
 
 @pytest.mark.parametrize("session", [s for s, n in GAPS.items() if n is not None])
@@ -742,8 +767,386 @@ def test_every_bar_stands_on_one_ground_line_and_none_crosses_a_gap(session, siz
 
 
 @pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
-@pytest.mark.parametrize("session", ["twelve", "forty_one", "gold_first", "keyed_last"])
+@pytest.mark.parametrize("session", ["twelve", "forty_one", "gold_first", "keyed_last", "valued"])
 def test_every_sitting_on_a_card_with_gaps_has_bars_of_its_own(session, size):
     bars, by = _bar_rects(session, size)
     bare = [g for g in by["ground"] if not any(_on_one_ground(bar, [g]) for bar in bars)]
     assert not bare, bare
+
+
+# --------------------------------------------------------------------------
+# E. What each card says about itself
+# --------------------------------------------------------------------------
+
+# How the longest stretch is written, session by session: "inline" (words and figure in the break of
+# the bracket), "valued" (the figure there, words in a heading key), "bare" (both in the key). A
+# session that is not listed never stopped for long, so it has no bracket.
+INLINE = ("typical", "full", "one_party", "party_first", "last_minute", "short_first", "short_last",
+          "party_outlasts", "party_tail", "gold_first", "gold_last")
+VALUED = ("twelve", "one_time", "valued")
+BARE = ("marathon", "many_breaks", "forty", "forty_one", "forty_two", "fifty", "crowded_heading",
+        "keyed_first", "keyed_last", "beside_right", "beside_left", "bare_middle",
+        "bare_after")
+FORMS = {**dict.fromkeys(INLINE, "inline"), **dict.fromkeys(VALUED, "valued"),
+         **dict.fromkeys(BARE, "bare")}
+# form -> ("longest" under the bars, "longest" in the heading, "span" under, "span" in the heading)
+FORM_MARKS = {"inline": (2, 0, 4, 0), "valued": (1, 1, 4, 3), "bare": (0, 2, 3, 3), None: (0, 0, 0, 0)}
+
+# Time steps between "Start" and "End", worked out by hand from the minutes played: the first of
+# 1, 2, 5, 10, 15, 30, 60, 120, 480 ... that divides them into seven or fewer, and its multiples.
+STEPS = {"typical": 6, "first_minute": 0, "full": 5, "one_party": 6, "marathon": 3, "long_names": 2,
+         "many_breaks": 5, "no_animals": 5, "party_first": 3, "last_minute": 5, "dino": 3,
+         "short_first": 2, "short_last": 2, "party_outlasts": 2, "party_tail": 2, "twelve": 3,
+         "forty": 3, "forty_one": 4, "forty_two": 4, "fifty": 4, "two_apart": 0, "eleven_parties": 3,
+         "crowded_heading": 6, "gold_first": 6, "gold_last": 6, "keyed_first": 6, "keyed_last": 6,
+         "beside_right": 4, "beside_left": 4, "one_time": 0, "six_digits": 3, "party_edges": 6,
+         "valued": 0, "bare_middle": 6, "hour42": 6, "hours224": 4, "hours334": 3, "party_last": 1, "bare_after": 6}
+
+
+# Time steps that fall on the words "Start" or "End", where a tick would pass for that word's own.
+UNMARKED = {"last_minute": 1, "forty_one": 1, "beside_right": 1, "beside_left": 1}
+
+
+def _under(by, size, tag):
+    return [r for r in by.get(tag, []) if _design_y(r, size) > BRACKET_TOP]
+
+
+def _in_head(by, size, tag):
+    return [r for r in by.get(tag, []) if HEAD_BAND[0] <= _design_y(r, size) <= HEAD_BAND[1]]
+
+
+def test_every_session_with_an_axis_has_its_time_steps_listed():
+    assert sorted(STEPS) == sorted(AXIS_SESSIONS)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_the_longest_stretch_is_written_the_way_this_session_calls_for(session, size):
+    by = _ribbon(session, size)
+    got = (len(_under(by, size, "longest")), len(_in_head(by, size, "longest")),
+           len(_under(by, size, "span")), len(_in_head(by, size, "span")))
+    assert got == FORM_MARKS[FORMS.get(session)]
+
+
+def _assert_bracket(strokes, words, size):
+    """A dimension line: two posts standing on the ends of a rule, which is whole or broken round
+    ``words``."""
+    k = _scale(size)[0]
+    posts = sorted((r for r in strokes if r.h > r.w), key=lambda r: r.x)
+    rules = sorted((r for r in strokes if r.w >= r.h and r not in posts), key=lambda r: r.x)
+    # on the smallest card the shortest bracket's rules can be as tall as they are wide
+    assert len(posts) == 2 and len(rules) == (2 if words else 1), strokes
+    thin = max(1, round(2 * k))
+    assert {p.w for p in posts} == {thin} and {r.h for r in rules} == {thin}, strokes
+    y = rules[0].top
+    assert {r.top for r in rules} == {y} and {p.bottom for p in posts} == {y}, strokes
+    assert (rules[0].left, rules[-1].right) == (posts[0].left, posts[1].right), strokes
+    if words:
+        left, right = min(w.left for w in words), max(w.right for w in words)
+        air = round(14 * k)
+        for gap in (left - rules[0].right, rules[1].left - right):
+            assert air - 3 <= gap <= air + 6, (gap, air, rules, words)
+        assert all(w.top <= y < w.bottom for w in words), (y, words)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(FORMS, SIZES))
+def test_the_bracket_under_the_bars_breaks_round_what_is_written_in_it(session, size):
+    by = _ribbon(session, size)
+    words = _under(by, size, "longest")
+    strokes = _under(by, size, "span")
+    _assert_bracket(strokes, words, size)
+    # whatever is written there stands within the bracket's own span, and on one sitting
+    left, right = min(r.left for r in strokes), max(r.right for r in strokes)
+    assert all(left < w.left and w.right < right for w in words), (strokes, words)
+    assert all(_on_one_ground(w, by["ground"]) for w in words), (words, by["ground"])
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells([*VALUED, *BARE], SIZES))
+def test_the_heading_key_is_a_little_bracket_with_its_words_after_it(session, size):
+    by = _ribbon(session, size)
+    strokes, words = _in_head(by, size, "span"), sorted(_in_head(by, size, "longest"), key=lambda r: r.x)
+    _assert_bracket(strokes, [], size)
+    right = max(r.right for r in strokes)
+    assert max(r.right for r in strokes) - min(r.left for r in strokes) == max(1, round(28 * _scale(size)[0]))
+    assert right < words[0].left and all(a.right < b.left for a, b in zip(words, words[1:])), (strokes, words)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_parties_are_named_on_their_tents_or_totalled_in_the_heading(session, size):
+    by = _ribbon(session, size)
+    stats = _sessions()[session]
+    k = _scale(size)[0]
+    tents = sorted(by.get("tent", []), key=lambda r: r.x)
+    names = sorted(by.get("party", []), key=lambda r: r.x)
+    bursts = sorted((b for b in by.get("burst", []) if _design_y(b, size) > HEAD_BAND[1]), key=lambda r: r.x)
+    total = _in_head(by, size, "burst")
+    if not stats.parties:
+        assert (tents, names, bursts, total) == ([], [], [], [])
+    elif names:                                    # "Party", after its burst, inside its own tent
+        assert len(names) == len(bursts) == len(tents) == stats.parties and not total
+        for burst, name, tent in zip(bursts, names, tents):
+            assert tent.left - 1 <= burst.left and burst.right < name.left and name.right <= tent.right + 1, (
+                tent, burst, name)
+            # the pair sits in the middle of its tent
+            assert abs((burst.left - tent.left) - (tent.right - name.right)) <= 3 + 4 * k, (tent, burst, name)
+    else:                                          # the heading gives the total
+        assert len(total) == 1
+        said = [h for h in _in_head(by, size, "heading") if 0 <= h.left - total[0].right <= round(10 * k) + 3]
+        assert len(said) == 1, (total, _in_head(by, size, "heading"))       # the number, after its burst
+        # these sessions' parties stand far enough apart for a burst on every tent
+        assert len(bursts) == len(tents), (tents, bursts)
+        low, high = min(g.left for g in by["ground"]), max(g.right for g in by["ground"])
+        for burst, tent in zip(bursts, tents):
+            want = max(low, min(tent.centerx - burst.w / 2, high - burst.w))
+            assert abs(burst.left - want) <= 1.5, (burst, tent)
+            assert abs(burst.bottom - tent.top) <= max(1, round(k)), (burst, tent)
+
+
+# the sessions in which a key was pressed while each party played, known from how they are built
+PRESSED_AT_PARTIES = ("party_outlasts", "party_tail", "eleven_parties", "crowded_heading",
+                      "beside_right", "beside_left", "party_edges", "party_last")
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(PRESSED_AT_PARTIES, SIZES))
+def test_a_tent_has_the_bars_of_the_presses_made_during_its_party(session, size):
+    bars, by = _bar_rects(session, size)
+    assert by["tent"] and bars
+    bare = [t for t in by["tent"] if not any(t.left <= bar.centerx < t.right for bar in bars)]
+    assert not bare, (bare, bars[:6])
+
+
+def test_a_tent_covers_every_column_its_music_touched():
+    # one sitting of 102 s: 21 columns of 5 s, 40 px apart from x=150. The music plays from 73 s,
+    # inside the fifteenth column, to the last press at 102 s, inside the twenty-first.
+    bars, by = _bar_rects("party_last", DESIGN)
+    assert [(t.left, t.right) for t in by["tent"]] == [(150 + 14 * 40, 150 + 21 * 40)]
+    last = max(bars, key=lambda r: r.x)
+    assert by["tent"][0].left < last.centerx < by["tent"][0].right, (by["tent"], last)
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(BARE, SIZES))
+def test_no_time_label_is_written_over_a_bare_bracket(session, size):
+    by = _ribbon(session, size)
+    strokes = _under(by, size, "span")
+    assert strokes and not _under(by, size, "longest")
+    left, right = min(r.left for r in strokes), max(r.right for r in strokes)
+    over = [t for t in by.get("tick", []) if t.left < right and t.right > left]
+    assert not over, (strokes, over)
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_bare_bracket_session_does_stand_on_a_time_step(size):
+    """Without this the rule above could pass because no label ever came near the bracket."""
+    by = _ribbon("bare_middle", size)
+    strokes = _under(by, size, "span")
+    left, right = min(r.left for r in strokes), max(r.right for r in strokes)
+    near = max(1, round(6 * _scale(size)[0]))
+    assert [m for m in by["tick mark"] if left - near <= m.centerx <= right + near], (strokes, by["tick mark"])
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_every_time_step_has_its_tick_mark_hanging_from_a_ground_line(session, size):
+    by = _ribbon(session, size)
+    k, _, oy = _scale(size)
+    grounds, marks = by["ground"], sorted(by["tick mark"], key=lambda r: r.x)
+    # whether or not its label could be written; only a step over "Start" or "End" goes unmarked
+    assert len(marks) == 2 + STEPS[session] - UNMARKED.get(session, 0)
+    assert len(marks) >= 2 + len(by.get("tick", []))
+    words = by["end"]
+    assert not [m for m in marks[1:-1] if any(w.left < m.right and m.left < w.right for w in words)]
+    assert {m.w for m in marks} == {max(1, round(2 * k))}
+    assert {g.h for g in grounds} == {max(1, round(3 * k))}
+    loose = [m for m in marks
+             if not any(g.top == m.top and g.left <= m.left and m.right <= g.right for g in grounds)]
+    assert not loose, (loose, grounds)
+    ends, inner = (marks[0], marks[-1]), marks[1:-1]
+    assert ends[0].left == min(g.left for g in grounds) and ends[1].right == max(g.right for g in grounds)
+    # "Start" and "End" are marked half as tall as a time step
+    tall = max(1, round(10 * k))
+    if inner:
+        tall = inner[0].h
+        assert {m.h for m in inner} == {tall} and 1 <= tall <= max(1, round(10 * k)), marks
+        assert {m.h for m in ends} == {max(1, tall // 2)}, marks
+        if size == DESIGN:
+            assert tall == 10
+    else:                                          # no step to compare with: still no taller than half
+        assert len({m.h for m in ends}) == 1 and 1 <= ends[0].h <= max(1, tall // 2), marks
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_every_time_label_stands_under_its_own_tick_mark(session, size):
+    by = _ribbon(session, size)
+    inner = sorted(by["tick mark"], key=lambda r: r.x)[1:-1]
+    for label in by.get("tick", []):
+        above = [m for m in inner if label.left <= m.centerx <= label.right and m.bottom <= label.top]
+        assert above, (label, inner)
+        # centred on it, unless it had to keep to its own side of a gap
+        ground = [g for g in by["ground"] if g.left <= above[0].left < g.right]
+        if not any(label.left <= g.left + 2 or label.right >= g.right - 2 for g in ground):
+            assert min(abs(label.centerx - m.centerx) for m in above) <= 2, (label, above)
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("session", ["many_breaks", "hour42", "hours224", "hours334"])
+def test_the_time_steps_of_an_unbroken_ribbon_are_evenly_spaced(session, size):
+    by = _ribbon(session, size)
+    marks = sorted(by["tick mark"], key=lambda r: r.x)
+    start = by["ground"][0].left
+    steps = [m.centerx - start for m in marks[1:-1]]
+    assert len(by["ground"]) == 1 and len(steps) >= 2
+    assert all(abs(x - steps[0] * (i + 1)) <= 2 + 0.5 * i for i, x in enumerate(steps)), steps
+
+
+@pytest.mark.parametrize("session, size", _ribbon_cells(AXIS_SESSIONS, SIZES))
+def test_a_gap_reaches_from_the_tent_tops_to_the_time_labels(session, size):
+    by = _ribbon(session, size)
+    k, _, oy = _scale(size)
+    assert {(g.top, g.bottom) for g in by.get("gap", [])} <= {(round(oy + 540 * k), round(oy + 682 * k))}
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("session, value", [("hour42", "1 h 42 min"), ("hours224", "2 h 24 min"),
+                                            ("hours334", "3 h 34 min")])
+def test_the_long_hero_figures_clear_the_moon_with_the_fallback_fonts_too(session, value, size, kitless):
+    assert playcard.format_duration(_sessions()[session].time_played) == value
+    marks, _ = _built(session, size, "painted", kitless)
+    hero = [(tag, r) for tag, r in marks if tag == "hero"]
+    assert len(hero) == 4
+    assert not _misplaced(hero, size), _misplaced(hero, size)
+
+
+# --- no length to draw ------------------------------------------------------
+
+# one press; several in one moment; several with over a minute between each
+HELLOS = ("single", "one_key", "one_instant", "scattered")
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("session", HELLOS)
+def test_the_one_mark_stands_inside_a_short_line_with_line_on_both_sides(session, size):
+    by = _ribbon(session, size)
+    k, ox, oy = _scale(size)
+    (ground,), (press,) = by["ground"], by["press"]
+    assert abs(ground.left - (ox + LEFT * k)) <= 1 and abs(ground.w - 240 * k) <= 1, ground
+    assert abs(press.left - (ox + (LEFT + 76) * k)) <= 1, press          # a third of the way along
+    assert press.w == max(1, round(8 * k))
+    assert ground.left < press.left and press.right < ground.right, (press, ground)
+    foot = round(oy + BAR_FOOT * k)
+    assert press.bottom == foot and ground.top == foot + max(1, round(3 * k)), (press, ground)
+    assert ground.h == max(1, round(3 * k))
+    assert abs(press.h - (96 - 4) * k) <= 1.5, press
+
+
+@pytest.mark.parametrize("session", HELLOS)
+def test_the_one_mark_has_a_rounded_cap(session):
+    _use_art("painted")
+    build = playcard.build_card(DESIGN, _sessions()[session])
+    (layer,) = [layer for layer in build.layers if layer.name == "hello"]
+    x, y = LEFT + 76, BAR_FOOT - 96          # the top of the whole 96 px mark
+    at = lambda dx, dy: layer.surface.get_at((x + dx - layer.pos[0], y + dy - layer.pos[1]))
+    assert at(4, 1).a > 200 and tuple(at(4, 1))[:3] == playcard.BLUE
+    assert at(0, 0).a < 100                               # its corner is rounded away
+
+
+def test_each_kind_of_hello_says_its_own_thing():
+    """TRACE holds no wording, so the lengths of the lines tell the three cases apart: the context in
+    the heading ("all at once" < "and then all was still" < "in moments a minute or more apart") and the
+    sentence under the hero, which is longer only for presses apart."""
+    cards = {s: _ribbon(s, DESIGN) for s in ("one_instant", "single", "scattered")}
+    lines = {s: sorted(_in_head(by, DESIGN, "heading"), key=lambda r: r.x) for s, by in cards.items()}
+    assert all(len(line) == 2 for line in lines.values()), lines        # the presses, then the context
+    context = {s: line[1].w for s, line in lines.items()}
+    assert context["one_instant"] + 80 < context["single"] < context["scattered"] - 80, context
+    sentence = {s: by["sentence"][0].w for s, by in cards.items()}
+    assert sentence["single"] == sentence["one_instant"] < sentence["scattered"] - 80, sentence
+
+
+def test_parties_too_close_for_a_burst_each_get_none():
+    """Two short parties half a minute apart in an hour: neighbouring tents, narrower than a burst."""
+    _use_art("painted")
+    stats = _presses([10 * i for i in range(361)], parties=[(1000, 1), (1030, 1)])
+    _, marks, complaints = _traced(lambda: playcard.build_card(DESIGN, stats))
+    assert not complaints, complaints
+    by = _by_tag(marks)
+    tents = sorted(by["tent"], key=lambda r: r.x)
+    assert len(tents) == 2 and tents[1].left - tents[0].left < 39, tents
+    assert not [b for b in by["burst"] if _design_y(b, DESIGN) > HEAD_BAND[1]], by["burst"]
+    assert len(_in_head(by, DESIGN, "burst")) == 1         # the heading still gives the total
+    assert not _misplaced(marks, DESIGN)
+
+
+# The times named along the axis, written out by hand: one press every 30 s for the minutes given.
+TIMES = {
+    14: ("2 min", "4 min", "6 min", "8 min", "10 min", "12 min"),        # exactly seven steps of two
+    102: ("15 min", "30 min", "45 min", "1 h", "1 h 15 min", "1 h 30 min"),
+    130: ("20 min", "40 min", "1 h", "1 h 20 min", "1 h 40 min", "2 h"),
+    144: ("30 min", "1 h", "1 h 30 min", "2 h"),
+    214: ("1 h", "2 h", "3 h"),
+}
+
+
+@pytest.mark.parametrize("minutes", TIMES)
+def test_one_long_sitting_names_these_times(minutes):
+    _use_art("painted")
+    stats = _presses([30 * i for i in range(2 * minutes + 1)])
+    _, marks, complaints = _traced(lambda: playcard.build_card(DESIGN, stats))
+    assert not complaints, complaints
+    labels = sorted(_by_tag(marks)["tick"], key=lambda r: r.x)
+    face = playcard.typeface.font("text", 26)
+    wanted = [playcard.typeface.render(face, text, playcard.SOFT).get_bounding_rect().w for text in TIMES[minutes]]
+    assert [label.w for label in labels] == wanted
+
+
+@pytest.mark.parametrize("seconds, form", [(50, "valued"), (100, "inline")])
+def test_a_bracket_with_its_figure_written_on_it_keeps_the_time_above_it(seconds, form):
+    """Only a bare bracket loses the time label over it. Six 20 s sittings put the longest one on
+    the 2 min step."""
+    _use_art("painted")
+    starts = [k * 300 for k in range(9)]
+    times = [t + j * 5 for i, t in enumerate(starts) for j in range((seconds if i == 6 else 20) // 5 + 1)]
+    _, marks, complaints = _traced(lambda: playcard.build_card(DESIGN, _presses(times)))
+    assert not complaints, complaints
+    by = _by_tag(marks)
+    got = (len(_under(by, DESIGN, "longest")), len(_in_head(by, DESIGN, "longest")))
+    assert got == FORM_MARKS[form][:2]
+    strokes = _under(by, DESIGN, "span")
+    left, right = min(r.left for r in strokes), max(r.right for r in strokes)
+    assert [t for t in by["tick"] if t.left < right and t.right > left], (strokes, by["tick"])
+
+
+def test_a_tent_stops_where_its_party_does():
+    """A party is the time up to its last instant. A press made on that instant, when it is also
+    a column's edge, opens the column after the tent; every press before it stands under."""
+    _use_art("painted")
+    stats = _presses([5 * i for i in range(21)], parties=[(70, 30)])      # music and play end at 100 s
+    drawn = []
+    original = playcard._bars
+
+    def listening(page, ribbon):
+        blit = page.blit
+        page.blit = lambda tag, image, topleft, area=None: (
+            drawn.append(topleft[0]) if tag is None and area is not None else None,
+            blit(tag, image, topleft, area))
+        try:
+            original(page, ribbon)
+        finally:
+            del page.blit
+
+    playcard._bars = listening
+    try:
+        _, marks, complaints = _traced(lambda: playcard.build_card(DESIGN, stats))
+    finally:
+        playcard._bars = original
+    assert not complaints and drawn, complaints
+    (tent,) = _by_tag(marks)["tent"]
+    last, before = sorted(drawn)[-1], sorted(drawn)[-2]
+    assert tent.left <= before < tent.right <= last, (tent, before, last)
+    assert len([x for x in drawn if tent.left <= x < tent.right]) == 6     # the presses at 70..95 s
+
+
+def test_a_time_step_just_short_of_the_end_keeps_clear_of_the_end_tick():
+    _use_art("painted")
+    times = [k * 200 + j * 3 for k in range(300) for j in range(5)]      # an hour of play, never gapped
+    stats = _presses(times + [times[-1] + 1])                            # and one second more
+    _, marks, complaints = _traced(lambda: playcard.build_card(DESIGN, stats))
+    assert not complaints, complaints
+    assert not _misplaced(marks, DESIGN), _misplaced(marks, DESIGN)
