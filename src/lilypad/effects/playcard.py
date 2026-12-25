@@ -24,6 +24,7 @@ is logged and left out; the rest of the card is still shown.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import logging
 import math
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 import pygame
 
 from . import album, animal_art, painted, typeface
-from .animal_specs import SPECS
+from .animal_specs import SPECS, STENCILS
 from .animals import ANIMAL_LETTERS
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ GOLD = (242, 196, 107)
 BLUE = (112, 141, 184)          # context marks
 LOTUS = (219, 112, 147)
 RULE = (84, 108, 142)
+GROUND = (104, 130, 168)        # the line a sitting stands on
 NIGHT = (10, 15, 30)
 DISC = (42, 70, 106)
 SHADOW = (66, 90, 126)          # an animal nobody has met yet
@@ -70,7 +72,7 @@ SHELF_HEAD_Y, SHELVES = 777, (849, 926)
 SHELF_BOX = (90, 56)                            # every shelf figure fits this box
 WASH, FAINT_WASH = 30, 26                       # alpha of a party's wash; when parties crowd
 
-_HOVER = {"bird", "flyer", "swimmer", "floater"}     # drawn off the ground
+_HOVER = {"flyer", "swimmer", "floater"}     # drawn off the ground; so is a painted bird, on the wing
 # Where each painted head is, for the round list portraits: centre (fractions of the frame's width and
 # height) and radius (fraction of its height). Picked by looking; an animal without a row uses its eye.
 _FACE = {
@@ -165,7 +167,15 @@ class _Page:
         return page
 
     def rest(self) -> None:
-        if self._halt is not None and self._halt():
+        """Ask whether to stop. A check that cannot answer counts as yes: this is the exit path."""
+        if self._halt is None:
+            return
+        try:
+            stop = self._halt()
+        except Exception:
+            log.exception("Today's play: the stop check failed; giving up the card")
+            stop = True
+        if stop:
             raise _Halted
 
     def x(self, v: float) -> int:
@@ -211,12 +221,17 @@ class _Page:
         self.note(tag, rect)
         return rect
 
-    def heading(self, fact: str, context: str, px: int, base: int, room: int) -> int:
+    def heading(self, fact: str, context: str, px: int, base: int, room: int, draw: bool = True) -> int:
         """A section heading in the storybook face: the fact, then its context running on. The
-        context is dropped if a fallback font would push it out of ``room``. Returns the right edge."""
+        context is dropped if a fallback font would push it out of ``room``. Returns the right
+        edge; with ``draw`` off it only measures."""
         face = self.font("heading", HEAD)
-        right = self.text("heading", face, fact, MOON, px, base).right
         space = face.size(" ")[0] + self.n(3)
+        if not draw:
+            right = px + face.size(fact)[0]
+            return right + space + face.size(context)[0] if context and right + space + face.size(
+                context)[0] <= px + room else right
+        right = self.text("heading", face, fact, MOON, px, base).right
         if context and right + space + face.size(context)[0] <= px + room:
             right = self.text("heading", face, context, SOFT, right + space, base).right
         return right
@@ -389,11 +404,17 @@ def _head_plan(name: str, d: int) -> tuple[tuple[int, int], pygame.Rect]:
             cx, cy, radius = _FACE.get(name, (*painted.eye_at(name), album.HEAD_FRACTION / 2))
             side = 2 * radius * h / 0.94                     # a little air round the head
             left, top = cx * w - side / 2, cy * h - side / 2
-        else:                                # side-on art faces right: take the front
+        else:
             frame = animal_art.animal_sprite(name, 256)
             w, h = frame.get_size()
-            side = min(w, h)
-            left, top = max(0, w - h), 0
+            stencil = STENCILS.get(name) if animal_art.resolved_mode(name) == "traced" else None
+            if stencil is not None:          # centre on the eye its outline was given
+                side = min(w, h) * 0.72
+                left = min(max(0.0, stencil.eye_at[0] * w - side * 0.55), w - side)
+                top = min(max(0.0, stencil.eye_at[1] * h - side * 0.42), h - side)
+            else:                            # side-on art faces right: take the front
+                side = min(w, h)
+                left, top = max(0, w - h), 0
         ink = frame.get_bounding_rect()
         k = d / side
         box = max(1, round(ink.w * k)), max(1, round(ink.h * k))
@@ -420,6 +441,7 @@ def _drop_islands(art: pygame.Surface, mask: pygame.Surface) -> None:
 
 def _medallion(page: _Page, name: str, d: int, mask: pygame.Surface) -> pygame.Surface:
     """A borderless round portrait."""
+    page.rest()
     box, head = _head_plan(name, d)
     art = pygame.Surface((d, d), pygame.SRCALPHA)
     art.blit(page.creature(name, box), (-head.x, -head.y))
@@ -433,7 +455,9 @@ def _medallion(page: _Page, name: str, d: int, mask: pygame.Surface) -> pygame.S
 
 def _hovers(name: str) -> bool:
     spec = SPECS.get(name)
-    return spec is not None and spec.build in _HOVER
+    if spec is None:
+        return False
+    return spec.build in _HOVER or (spec.build == "bird" and _painted(name))
 
 
 # --------------------------------------------------------------------------
@@ -484,8 +508,9 @@ def _favourites(page: _Page, counts: dict) -> None:
     widest = max(page.n(96), *(strong.size(animal_title(name))[0] for name, _ in ranked))
     widest = min(widest, page.n(220))
     bars_x = names_x + widest + page.n(20)
-    peak = ranked[0][1]
-    room = page.x(RIGHT) - bars_x - strong.size(f"{peak:,}")[0] - gap
+    peak = max(1, ranked[0][1])
+    unit = " time" if peak == 1 else " times"      # said once, on the first row
+    room = page.x(RIGHT) - bars_x - strong.size(f"{peak:,}{unit}")[0] - gap
     mask = _disc(d, (255, 255, 255))
     for i, (name, times) in enumerate(ranked):
         top = i == 0                           # gold is the one standing, even in a tie
@@ -498,7 +523,7 @@ def _favourites(page: _Page, counts: dict) -> None:
         page.text("name", face, animal_title(name), ink, names_x, base)
         bar = _pill(max(h, round(room * times / peak)), h, GOLD if top else BLUE)
         page.blit("bar", bar, (bars_x, middle - h // 2))
-        page.text("count", strong if top else regular, f"{times:,}", ink,
+        page.text("count", strong if top else regular, f"{times:,}{unit if top else ''}", ink,
                   bars_x + bar.get_width() + gap, base)
     _stand(page, ranked[0][0])
 
@@ -533,56 +558,128 @@ def _stand(page: _Page, name: str) -> None:
 # The play ribbon
 # --------------------------------------------------------------------------
 
+def _share(lengths: list[float], whole: int) -> list[int]:
+    """Split ``whole`` columns among the sittings by length, each at least one."""
+    scale = whole / (sum(lengths) or 1.0)
+    ideal = [length * scale for length in lengths]
+    out = [max(1, int(v)) for v in ideal]
+    while sum(out) < whole:                    # hand out what is left where it is most owed
+        i = max(range(len(out)), key=lambda i: ideal[i] - out[i])
+        out[i] += 1
+    while sum(out) > whole:                    # the one-column floors took too many: take back
+        i = max((i for i in range(len(out)) if out[i] > 1), key=lambda i: out[i] - ideal[i])
+        out[i] -= 1
+    return out
+
+
 class _Ribbon:
-    """Where everything on the ribbon goes. Breaks, parties and the longest stretch are snapped to
-    whole bins, so marks that share a moment share an edge."""
+    """Where everything on the ribbon goes. Played time is laid out sitting by sitting: each
+    sitting owns a whole number of columns, so a bar, a tent, a time label and the gold of the
+    longest stretch always agree about which side of a gap they are on."""
 
     def __init__(self, page: _Page, stats) -> None:
         self.total, self.presses, self.parties = stats.time_played, stats.presses, stats.parties
-        self.streak = stats.longest_streak
-        cuts = stats.timeline(1).breaks
+        self.streak, self.sittings = stats.longest_streak, stats.sittings
+        line = stats.timeline(1)
         full = page.x(RIGHT) - page.x(LEFT)
         self.x0 = page.x(LEFT)
-        gap = min(page.n(18), full // (5 * max(1, len(cuts))))
-        slices = max(8, round(self.total / 5.0))
-        bins = max(8, min(slices, (full - gap * len(cuts)) // page.n(12)))
-        self.line = line = stats.timeline(bins)
-        snapped = {min(bins - 1, max(1, round(b * bins))): b for b in cuts}   # column edge: true break
-        self.edges = edges = sorted(snapped)
-        self.bins = bins
-        self.values = self._columns(stats, edges, [snapped[e] for e in edges])
+        cuts = list(line.breaks)
+        # A gap has to be seen from across the room. When there are more breaks than gaps that
+        # wide can fit (or the stats kept only the newest of them) none is drawn, and the
+        # heading says so instead of promising a gap for every stop.
+        self.broken = 0 < len(cuts) <= full // 4 // page.n(10) and self.sittings == len(cuts) + 1
+        if not self.broken:
+            cuts = []
+        gap = min(page.n(40), full // 4 // len(cuts)) if cuts else 0
+        # no more columns than the stats can tell apart, none thinner than a bar can be drawn
+        finest = int(self.total / stats.bucket_seconds) + 1     # the last press closes a slice of its own
+        bins = max(len(cuts) + 1, min(finest, (full - gap * len(cuts)) // page.n(12)))
+        self.marks = marks = [0.0, *cuts, 1.0]             # where each sitting starts and ends
+        columns = _share([b - a for a, b in zip(marks, marks[1:])], bins)
+        self.bounds = bounds = [sum(columns[:i]) for i in range(len(columns) + 1)]
+        self.edges = bounds[1:-1]                          # the column each gap comes before
+        self.bins, self.gap = bins, gap
+        self.values = self._columns(stats)
         self.peak = max(self.values)
         # a short session keeps its bars together instead of stretching across the page
-        width = min(full, bins * page.n(40) + gap * len(edges))
+        width = min(full, max(page.n(240), bins * page.n(40)) + gap * len(cuts))
         self.x1 = self.x0 + width
-        self.bins, self.gap = bins, gap
-        self.pitch = (width - gap * len(edges)) / bins
+        self.pitch = (width - gap * len(cuts)) / bins
         self.thick = max(1, min(page.n(8), round(self.pitch * 0.66), int(self.pitch) - 1))
         self.base, self.top = page.y(BASE), page.y(PLOT_TOP)
-        self.runs = [(self.at(a, True), self.at(b)) for a, b in zip([0, *edges], [*edges, bins])]
-        self.first, self.last = self._snap(line.longest) if line.longest else (0, 0)
+        self.runs = [(self.at(a, True), self.at(b)) for a, b in zip(bounds, bounds[1:])]
 
-        self.tents: list[tuple[int, int]] = []           # hung from the party's end, often a break
+        # The longest stretch is one whole sitting. Without gaps it is only its place in time.
+        self.first = self.last = 0
+        if line.longest and self.sittings > 1:
+            if self.broken:
+                i = min(range(len(columns)), key=lambda i: abs(marks[i] - line.longest[0]))
+                self.first, self.last = bounds[i], bounds[i + 1]
+            else:
+                self.first = min(bins - 1, int(self.slot(line.longest[0])))
+                self.last = max(self.first + 1, min(bins, math.ceil(self.slot(line.longest[1]))))
+
+        self.tents: list[tuple[int, int]] = []             # each inside the sitting it was earned in
         for start, end in sorted(line.parties, key=lambda p: p[1]):
-            b = self._snap((start, end))[1]
-            a, b = self.at(max(0, b - max(1, round((end - start) * bins))), True), self.at(b)
+            i = self._sitting((start + end) / 2)
+            a = min(bounds[i + 1] - 1, max(bounds[i], round(self.slot(start))))
+            b = min(bounds[i + 1], max(a + 1, round(self.slot(end))))
+            a, b = self.at(a, True), self.at(b)
             if self.tents and a < self.tents[-1][1]:
-                self.tents[-1] = (min(a, self.tents[-1][0]), b)
+                self.tents[-1] = (min(a, self.tents[-1][0]), max(b, self.tents[-1][1]))
             else:
                 self.tents.append((a, b))
         # Each party is named on the ribbon if every name fits its own tent; otherwise the marks
         # carry the burst alone and the heading gives the total.
+        label, strong, face = page.font("text", LABEL), page.font("strong", LABEL), page.font("heading", HEAD)
         self.icon = page.n(26)
-        self.flag = self.icon + page.n(8) + page.font("text", LABEL).size("Party")[0]
+        self.flag = self.icon + page.n(8) + label.size("Party")[0]
         self.named = self.parties == len(self.tents) and all(b - a >= self.flag for a, b in self.tents)
 
-    def _columns(self, stats, edges: list[int], cuts: list[float]) -> list[float]:
+        # The heading line: the presses, then whatever could not be written on its own mark.
+        self.head = _presses(self.presses) + ("," if self.sittings > 1 else "")
+        self.note = ("with a gap wherever play stopped" if self.broken
+                     else "with the pauses closed up" if self.sittings > 1 else "")
+        edge, step = page.x(RIGHT), page.n(44)
+        right = page.heading(self.head, self.note, self.x0, page.y(RIBBON_HEAD_Y), edge - self.x0, draw=False)
+        self.total_at: int | None = None
+        self.total_text = f"{self.parties:,} part{'y' if self.parties == 1 else 'ies'}"
+        if self.parties and not self.named:
+            self.total_at = right + step
+            right = self.total_at + self.icon + page.n(10) + face.size(self.total_text)[0]
+        # The longest stretch is written in the break of its own bracket. A bracket too short
+        # for that is keyed in the heading; failing that, the words go beside it.
+        self.span: tuple[int, int] | None = None
+        self.words, self.value = "Longest stretch ", format_duration(self.streak)
+        self.inline, self.key_at = False, None
+        if self.last > self.first:
+            self.span = a, b = self.at(self.first, True), self.at(self.last)
+            wide = label.size(self.words)[0] + strong.size(self.value)[0]
+            self.inline = b - a >= wide + 2 * page.n(14 + 20)
+            self.key_wide = page.n(28)
+            need = self.key_wide + page.n(12) + face.size(self.words + self.value)[0] + page.n(6)
+            if not self.inline and right + step + need <= edge:
+                self.key_at = right + step
+
+    def _sitting(self, f: float) -> int:
+        """Which sitting a moment belongs to; on a break, the one that starts there."""
+        return min(len(self.marks) - 2, max(0, bisect.bisect_right(self.marks, f) - 1))
+
+    def slot(self, f: float) -> float:
+        """A moment (a fraction of played time) as a position counted in columns."""
+        i = self._sitting(f)
+        a, b = self.marks[i], self.marks[i + 1]
+        if b <= a:
+            return float(self.bounds[i])
+        return self.bounds[i] + min(1.0, max(0.0, (f - a) / (b - a))) * (self.bounds[i + 1] - self.bounds[i])
+
+    def _columns(self, stats) -> list[float]:
         """Presses per column. Each sitting is resampled over its own columns, so no column mixes
         the presses before a break with those after it."""
-        bins, fine = self.bins, self.bins * 32
+        fine = self.bins * 32
         dense = stats.timeline(fine).presses
         out: list[float] = []
-        for first, last, start, end in zip([0, *edges], [*edges, bins], [0.0, *cuts], [*cuts, 1.0]):
+        for first, last, start, end in zip(self.bounds, self.bounds[1:], self.marks, self.marks[1:]):
             column = [0.0] * (last - first)
             lo, hi = start * fine, end * fine
             for j in range(int(lo), min(fine, math.ceil(hi))):
@@ -594,14 +691,9 @@ class _Ribbon:
         return out
 
     def at(self, slot: float, opening: bool = False) -> int:
-        """Card x of a position counted in bins. On a gap, ``opening`` picks its far side."""
+        """Card x of a position counted in columns. On a gap, ``opening`` picks its far side."""
         before = sum(1 for e in self.edges if e < slot or (opening and e == slot))
         return round(self.x0 + slot * self.pitch + before * self.gap)
-
-    def _snap(self, ends) -> tuple[int, int]:
-        """A (start, end) mark in whole bins, never empty, and never pushed past its own end."""
-        b = max(1, round(ends[1] * self.bins))
-        return min(b - 1, round(ends[0] * self.bins)), b
 
 
 def _presses(n: int) -> str:
@@ -609,54 +701,60 @@ def _presses(n: int) -> str:
 
 
 def _axis(page: _Page, r: _Ribbon) -> None:
-    """The ribbon's heading, its ground (broken where play stopped) and the time under it."""
-    room = page.x(RIGHT) - r.x0
-    head = page.y(RIBBON_HEAD_Y)
-    if r.edges:
-        right = page.heading(_presses(r.presses) + ",", "with a gap wherever play stopped", r.x0, head, room)
-    else:
-        right = page.heading(_presses(r.presses), "", r.x0, head, room)
-    if r.parties and not r.named:              # the total belongs to the heading, not to a mark
-        px = right + page.n(44)
-        page.blit("burst", _burst(r.icon, LOTUS), (px, head - page.n(24)))
-        page.text("heading", page.font("heading", HEAD), f"{r.parties:,} part{'y' if r.parties == 1 else 'ies'}",
-                  MOON, px + r.icon + page.n(10), head)
+    """The ribbon's heading, the ground each sitting stands on and the time under it."""
+    head, face = page.y(RIBBON_HEAD_Y), page.font("heading", HEAD)
+    page.heading(r.head, r.note, r.x0, head, page.x(RIGHT) - r.x0)
+    if r.total_at is not None:                 # the total belongs to the heading, not to a mark
+        page.blit("burst", _burst(r.icon, LOTUS), (r.total_at, head - page.n(24)))
+        page.text("heading", face, r.total_text, MOON, r.total_at + r.icon + page.n(10), head)
+    if r.key_at is not None:                   # a little bracket, then what the gold one means
+        thin, up, y = page.n(2), page.n(8), head - page.n(8)
+        page.fill("span", GOLD, (r.key_at, y, r.key_wide, thin))
+        page.fill("span", GOLD, (r.key_at, y - up, thin, up))
+        page.fill("span", GOLD, (r.key_at + r.key_wide - thin, y - up, thin, up))
+        px = page.text("longest", face, r.words.strip(), SOFT, r.key_at + r.key_wide + page.n(12), head).right
+        page.text("longest", face, r.value, MOON, px + face.size(" ")[0] + page.n(3), head)
 
-    thin, ground = page.n(2), r.base + page.n(3)
-    for a, b in r.runs:
-        page.fill("ground", RULE, (a, ground, b - a, thin))
+    thin, ground = page.n(3), r.base + page.n(3)
+    for a, b in r.runs:                        # one unbroken line per sitting: a lull is not a gap
+        page.fill("ground", GROUND, (a, ground, b - a, thin))
     for (_, a), (b, _) in zip(r.runs, r.runs[1:]):
         page.note("gap", (a, r.top, b - a, page.y(AXIS_Y) - r.top))
 
-    label, base = page.font("text", LABEL), page.y(AXIS_Y)
+    label, base, mark = page.font("text", LABEL), page.y(AXIS_Y), page.n(2)
 
     # short enough to stop above the labels, even where small text stands at its size floor
-    reach = max(1, min(page.n(9), base - label.render("1", True, SOFT).get_bounding_rect().h - ground - 1))
+    reach = max(1, min(page.n(10), base - label.render("1", True, SOFT).get_bounding_rect().h - ground - 1))
 
     def tick(px: int, run: tuple[int, int]) -> None:
-        page.fill("tick mark", RULE, (max(run[0], min(px, run[1] - thin)), ground, thin, reach))
+        page.fill("tick mark", RULE, (max(run[0], min(px, run[1] - mark)), ground, mark, reach))
 
-    taken = page.text("tick", label, "Start", SOFT, r.x0, base).right
+    # A label is never written across a gap: one that does not fit its own sitting is left out.
+    air, taken = page.n(24), r.x0 - page.n(24)
     tick(r.x0, r.runs[0])
+    if label.size("Start")[0] <= r.runs[0][1] - r.runs[0][0]:
+        taken = page.text("tick", label, "Start", SOFT, r.x0, base).right
     limit = r.x1
     tick(r.x1, r.runs[-1])
     # "End", not the total: the total is floored, so it would read as a wrong place on the axis
-    if label.size("End")[0] <= r.runs[-1][1] - r.runs[-1][0]:    # never written across a gap
+    wide = label.size("End")[0]
+    if wide <= r.runs[-1][1] - r.runs[-1][0] and r.x1 - wide >= taken + air:
         limit = page.text("tick", label, "End", SOFT, r.x1, base, "right").left - page.n(56)
     step = next((m for m in (1, 2, 5, 10, 15, 20, 30, 60, 120, 240, 480, 1440)
                  if r.total / 60 / m <= 7), 0)
     k = 1
-    while step and k * step * 60 < r.total:
+    while step and k * step * 60 < r.total and k <= 8:
         minutes = k * step
         k += 1
         text = f"{minutes // 60} h" if minutes % 60 == 0 else format_duration(minutes * 60)
-        px = r.at(minutes * 60 / r.total * r.bins)
-        a, b = next(((a, b) for a, b in r.runs if a <= px <= b), (0, 0))
+        moment = minutes * 60 / r.total
+        px = r.at(r.slot(moment), True)
+        a, b = r.runs[r._sitting(moment)]
         wide = label.size(text)[0]
         left = max(a, min(b - wide, px - wide // 2))     # beside a gap, it keeps to its own side
-        if left + wide <= b and left >= taken + page.n(24) and left + wide <= limit:
+        if left + wide <= b and left >= taken + air and left + wide <= limit:
             taken = page.text("tick", label, text, SOFT, left, base).right
-            tick(px - thin // 2, (a, b))
+            tick(px - mark // 2, (a, b))
 
 
 def _bars(page: _Page, r: _Ribbon) -> None:
@@ -664,16 +762,12 @@ def _bars(page: _Page, r: _Ribbon) -> None:
     radius = max(1, r.thick // 2)
     shade = WASH if r.named else FAINT_WASH
     caps = {(c, w): _cap(r.thick, c, w) for c in (GOLD, BLUE) for w in (0, shade)}
-    peak, columns, index = r.peak, [], 0
+    peak, columns, inset = r.peak, [], round((r.pitch - r.thick) / 2)
     for i, value in enumerate(r.values):
-        while index < len(r.edges) and r.edges[index] <= i:
-            index += 1
         if value < 0.15 or peak <= 0:          # a sliver left by resampling, not a press
             continue
         height = max(page.n(3), round(page.n(BAR_MAX) * value / peak))
-        px = round(r.x0 + i * r.pitch + index * r.gap + (r.pitch - r.thick) / 2)
-        longest = r.edges and r.first <= i < r.last      # one sitting has no "longest" to mark
-        columns.append((px, height, GOLD if longest else BLUE))
+        columns.append((r.at(i, True) + inset, height, GOLD if r.first <= i < r.last else BLUE))
 
     top = r.top + page.n(6)
     for a, b in r.tents:
@@ -715,37 +809,44 @@ def _callouts(page: _Page, r: _Ribbon) -> None:
         if all(q - p >= r.icon * 1.5 for p, q in zip(spots, spots[1:])):
             burst = _burst(r.icon, LOTUS)
             for px in spots:                     # sitting right on its tent's cap
-                page.blit("burst", burst, (min(px, edge - r.icon), r.top - r.icon))
+                page.blit("burst", burst, (px, r.top - r.icon))
 
-    if r.edges and r.line.longest:             # a dimension line: the rule breaks round its label
-        a, b = r.at(r.first, True), r.at(r.last)
+    if r.span is not None:                     # a dimension line under the gold bars
+        a, b = r.span
         thin, up, base = page.n(2), page.n(10), page.y(SPAN_Y)
-        y = base - page.n(9)
-        words, value = "Longest stretch ", format_duration(r.streak)
-        lead = label.size(words)[0]
-        width, air = lead + strong.size(value)[0], page.n(14)
-        if b - a >= width + 2 * (air + page.n(20)):
+        y, air = base - page.n(9), page.n(14)
+        lead = label.size(r.words)[0]
+        width = lead + strong.size(r.value)[0]
+        px: int | None = None
+        if r.inline:                           # the rule breaks round its label
             px = (a + b - width) // 2
             page.fill("span", GOLD, (a, y, px - air - a, thin))
             page.fill("span", GOLD, (px + width + air, y, b - px - width - air, thin))
         else:
-            after = b + air + width <= edge
-            px = b + air if after else a - air - width
             page.fill("span", GOLD, (a, y, b - a, thin))
-            lead_in = (b, air - page.n(6)) if after else (px + width + page.n(6), air - page.n(6))
-            page.fill("span", GOLD, (lead_in[0], y, lead_in[1], thin))     # ties the words to the rule
+            if r.key_at is None:               # no room in the heading either: beside it, tied on
+                after = b + air + width <= edge
+                px = b + air if after else a - air - width
+                tie = (b, air - page.n(6)) if after else (px + width + page.n(6), air - page.n(6))
+                page.fill("span", GOLD, (tie[0], y, tie[1], thin))
         page.fill("span", GOLD, (a, y - up, thin, up))
         page.fill("span", GOLD, (b - thin, y - up, thin, up))
-        page.text("longest", label, words, SOFT, px, base)
-        page.text("longest", strong, value, MOON, px + lead, base)
+        if px is not None:
+            page.text("longest", label, r.words, SOFT, px, base)
+            page.text("longest", strong, r.value, MOON, px + lead, base)
 
 
 def _hello(page: _Page, presses: int) -> None:
-    """A lone moment has no length to draw: one mark at the start of a short, still line."""
-    page.heading(_presses(presses), "and then all was still", page.x(LEFT), page.y(RIBBON_HEAD_Y),
-                 page.x(RIGHT) - page.x(LEFT))
+    """No length to draw. One press is one mark at the start of a short, still line; several,
+    each too far from the next to add up to any time, are only counted."""
+    room = page.x(RIGHT) - page.x(LEFT)
+    if presses != 1:
+        page.heading(_presses(presses), "each a minute or more from the next" if presses > 1 else "",
+                     page.x(LEFT), page.y(RIBBON_HEAD_Y), room)
+        return
+    page.heading(_presses(presses), "and then all was still", page.x(LEFT), page.y(RIBBON_HEAD_Y), room)
     x0, base, thick, tall = page.x(LEFT), page.y(BASE), page.n(8), page.n(BAR_MAX)
-    page.fill("ground", RULE, (x0, base + page.n(3), page.n(320), page.n(2)))
+    page.fill("ground", GROUND, (x0, base + page.n(3), page.n(320), page.n(3)))
     page.blit(None, _cap(thick, BLUE), (x0, base - tall))
     page.fill("press", BLUE, (x0, base - tall + max(1, thick // 2), thick, tall - max(1, thick // 2)))
 
@@ -826,6 +927,16 @@ class _Section:
     wipe: bool = False
 
 
+def _sentence(total: float, sittings: int, parties: int, presses: int) -> str:
+    """What the hero duration reads on into."""
+    if total <= 0:
+        return "of play, a quick hello" if presses <= 1 else "of play, only a press now and then"
+    sentence = f"of play in {_count(max(1, sittings), 'sitting', 'sittings')}"
+    if parties:
+        sentence += f", with {_count(parties, 'party', 'parties')} earned"
+    return sentence
+
+
 def _is_empty(stats) -> bool:
     return (stats.time_played <= 0 and not stats.presses and not stats.letters_found
             and not stats.animal_counts)
@@ -837,15 +948,23 @@ def _base(size, stats, root, halt) -> _Page:
     card = backdrop if backdrop is not None else _gradient(size)
     if card.get_bitsize() < 24:
         card = card.convert(24)
+    if card.get_masks()[3]:                    # scaling leaves a few pixels a shade see-through:
+        card.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
+        solid = pygame.Surface(card.get_size(), 0, 32)     # the page itself has no alpha at all
+        solid.blit(card, (0, 0))
+        card = solid
     page = _Page(card, root, halt)
     page.rest()
     if backdrop is not None:
         _shade(page)
-        page.rest()
-        _hush(page, 128, 160, 346, 290)
-        _hush(page, 440, 268, 500, 170)
+        patches = [(128, 160, 346, 290), (440, 268, 500, 170)]
         if not _is_empty(stats):
-            _hush(page, 940, 132, 840, 310)
+            patches.append((940, 132, 840, 310))
+        for patch in patches:
+            page.rest()
+            _hush(page, *patch)
+        if not _is_empty(stats):
+            page.rest()
             _lift_star(card, (118, 921), 50)   # it would read as a bullet beside the N
             _lift_star(card, (1479, 294), 40)  # its hushed ghost rings the end of a list bar
     return page
@@ -858,24 +977,22 @@ def _sections(page: _Page, stats) -> list[_Section]:
                 _Section("cast N-Z", (140, 740, 1640, 180), lambda p: _waiting(p, 1), 0.5, 0.5, rise=16)]
     total, presses, counts = stats.time_played, stats.presses, stats.animal_counts
     letters, favourite = frozenset(stats.letters_found), stats.favourite
-    if total > 0:
-        sentence = f"of play in {_count(len(stats.timeline(1).breaks) + 1, 'sitting', 'sittings')}"
-        if stats.parties:
-            sentence += f", with {_count(stats.parties, 'party', 'parties')} earned"
-    else:
-        sentence = "of play, a quick hello"
+    if not (math.isfinite(total) and total > 0):
+        total = 0.0
+    sentence = _sentence(total, stats.sittings, stats.parties, presses)
     out = [_Section("story", (140, 140, 810, 310), lambda p: _hero(p, format_duration(total), sentence),
                     0.0, 0.45, rise=16),
            _Section("favourite", (930, 140, 850, 310), lambda p: _favourites(p, counts), 0.15, 0.45, slide=24)]
     if total > 0:
+        page.rest()
         ribbon = _Ribbon(page, stats)
         out += [_Section("axis", (140, 452, 1640, 244), lambda p: _axis(p, ribbon), 0.3, 0.35, rise=12),
-                _Section("bars", (140, 530, 1640, 120), lambda p: _bars(p, ribbon), 0.45, 0.5, wipe=True),
-                _Section("callouts", (140, 496, 1640, 232), lambda p: _callouts(p, ribbon), 0.7, 0.3)]
+                _Section("bars", (140, 530, 1640, 120), lambda p: _bars(p, ribbon), 0.45, 0.4, wipe=True),
+                _Section("callouts", (140, 496, 1640, 232), lambda p: _callouts(p, ribbon), 0.8, 0.3)]
     else:
         out.append(_Section("hello", (140, 452, 1640, 244), lambda p: _hello(p, presses), 0.3, 0.35, rise=12))
     out.append(_Section("alphabet", (140, 730, 1640, 210), lambda p: _alphabet(p, letters, favourite),
-                        0.78, 0.4, rise=16))
+                        0.8, 0.38, rise=16))
     return out
 
 
