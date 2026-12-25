@@ -90,7 +90,8 @@ def film(build, size, times=FILM_TIMES, columns=4, width=640):
 
     from lilypad import summary
 
-    staging = summary._Staging(build, staged=True)
+    staging = summary._Staging.prepare(build, staged=True)
+    staging.open(99.0, 1 / summary.FPS)
     height = width * size[1] // size[0]
     rows = -(-len(times) // columns)
     sheet = pygame.Surface((columns * width, rows * height))

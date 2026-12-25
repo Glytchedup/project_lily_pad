@@ -114,11 +114,14 @@ def test_quit_during_setup_abandons_the_build(screen, drawn_art, monkeypatch):
     assert drawn_art == [] and len(built) <= 3               # it stopped at once, not after 27
 
 
-def test_each_frame_polls_so_the_input_grab_is_kept_alive(screen):
+def test_each_frame_polls_so_the_input_grab_is_kept_alive(screen, monkeypatch):
     clock = FakeClock()
-    polls = []
-    call(screen, busy_stats(), clock, poll=lambda: polls.append(1) or False)
-    assert len(polls) >= 8 * summary.FPS * 0.9
+    events = []
+    monkeypatch.setattr(pygame.display, "flip", lambda: events.append("flip"))
+    call(screen, busy_stats(), clock, poll=lambda: events.append("poll") or False)
+    assert events.count("flip") >= 8 * summary.FPS * 0.9
+    between = "".join(e[0] for e in events).split("f")       # polls before each flip
+    assert all("p" in gap for gap in between[:-1])            # never two flips without a poll
 
 
 def test_keys_are_ignored_poll_is_a_quit_flag_not_an_event_list(screen):
@@ -263,36 +266,132 @@ def test_summary_never_writes_files(screen, monkeypatch, tmp_path):
     import builtins
     real_open = builtins.open
 
+    attempts = []
+
     def guarded(file, mode="r", *a, **k):
         if any(c in mode for c in "wax+"):
+            attempts.append(file)                            # run_summary would swallow a raise
             raise AssertionError(f"summary opened {file!r} for writing")
         return real_open(file, mode, *a, **k)
 
     monkeypatch.setattr(builtins, "open", guarded)
     clock = FakeClock()
+    flips = []
+    monkeypatch.setattr(pygame.display, "flip", lambda: flips.append(1))
     call(screen, busy_stats(), clock, deadline_in=1.0)
+    assert attempts == [] and len(flips) > 10                # it ran to the end, and wrote nothing
+
+
+# --- the exit path's other bounds ---------------------------------------------
+
+@pytest.mark.parametrize("deadline", [float("nan"), float("inf"), float("-inf")])
+def test_a_deadline_that_is_not_a_time_shows_nothing(screen, drawn_art, deadline, monkeypatch, caplog):
+    built = []
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: built.append(a))
+    clock = FakeClock()
+    summary.run_summary(screen, busy_stats(), deadline, lambda: False, clock, sleep=clock.sleep)
+    assert drawn_art == [] and clock.t == 1000.0
+    assert built == [] and "failed" not in caplog.text       # refused up front, not by accident
+
+
+@pytest.mark.parametrize("fps", [0, -5, float("nan"), 10 ** 9])
+def test_a_silly_frame_rate_is_survivable(screen, drawn_art, fps):
+    clock = FakeClock()
+    summary.run_summary(screen, busy_stats(), clock.t + 1.0, lambda: False, clock,
+                        sleep=clock.sleep, fps=fps)
+    assert 1001.0 <= clock.t <= 1001.5 and 1 <= len(drawn_art) <= summary.MAX_FPS + 30
+
+
+def test_a_slow_poll_cannot_buy_another_frame_after_the_deadline(screen, drawn_art, monkeypatch):
+    clock = FakeClock()
+    calls, draws = [], []
+    real = summary._Staging.draw
+    monkeypatch.setattr(summary._Staging, "draw", lambda self, *a: draws.append(1) or real(self, *a))
+
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: staged_build())
+
+    def poll():
+        calls.append((len(drawn_art), len(draws)))
+        if len(calls) == 12:                                 # well into the frame loop
+            clock.t += 30.0                                  # the grab took an age to drain
+        return False
+
+    call(screen, busy_stats(), clock, poll=poll)
+    assert (len(drawn_art), len(draws)) == calls[11]         # nothing drawn or shown after that poll
+    assert len(draws) >= 3
+
+
+def test_a_slow_draw_does_not_also_flip_past_the_deadline(screen, drawn_art, monkeypatch):
+    clock = FakeClock()
+    real = summary._Staging.draw
+    draws = []
+
+    def draw(self, *args):
+        draws.append(1)
+        if len(draws) == 3:
+            clock.t += 30.0
+        return real(self, *args)
+
+    monkeypatch.setattr(summary._Staging, "draw", draw)
+    call(screen, busy_stats(), clock)
+    assert len(drawn_art) == 2 and len(draws) == 3
+
+
+def test_a_stalled_clock_costs_at_most_the_budget_and_a_grace_period(screen, drawn_art):
+    asked = []
+    summary.run_summary(screen, busy_stats(), 1008.0, lambda: False, lambda: 1000.0,
+                        sleep=asked.append)
+    assert 8.0 <= sum(asked) <= 8.0 + summary.STALL_GRACE + 1 / summary.FPS
+
+
+def test_a_clock_that_runs_backwards_cannot_hold_the_exit(screen, drawn_art):
+    state = {"t": 1000.0}
+
+    def clock():
+        state["t"] -= 0.5
+        return state["t"]
+
+    asked = []
+    summary.run_summary(screen, busy_stats(), 1008.0, lambda: False, clock, sleep=asked.append)
+    assert sum(asked) <= 9.0 + summary.STALL_GRACE
 
 
 # --- the staged entrance ------------------------------------------------------
+
+PAGE = (10, 20, 40)
+WHITE, GOLD, CYAN = (250, 250, 250), (250, 200, 0), (0, 200, 250)
+
 
 def pixels(surface):
     return pygame.image.tobytes(surface, "RGB")
 
 
+def image(data, size=SIZE):
+    return pygame.image.frombytes(data, size, "RGB")
+
+
 def staged_build(size=SIZE):
-    """A base and three layers with known colours, timings and motions."""
+    """A base and three layers that mix opaque, translucent and fully transparent
+    pixels. The transparent ones carry a loud colour under their zero alpha, so a
+    blit that stops blending shows up at once."""
     base = pygame.Surface(size)
-    base.fill((10, 20, 40))
+    base.fill(PAGE)
 
-    def layer(name, colour, rect, start, duration, **kw):
-        surface = pygame.Surface(rect[2:], pygame.SRCALPHA)
-        surface.fill(colour)
-        return summary.Layer(name, surface, rect[:2], start, duration, **kw)
-
+    hero = pygame.Surface((100, 40), pygame.SRCALPHA)
+    hero.fill((0, 255, 0, 0))
+    hero.fill(WHITE + (255,), pygame.Rect(10, 10, 80, 20))
+    ribbon = pygame.Surface((400, 40), pygame.SRCALPHA)
+    ribbon.fill(GOLD + (255,))
+    ribbon.fill(GOLD + (128,), pygame.Rect(0, 30, 400, 10))
+    letters = pygame.Surface((400, 40), pygame.SRCALPHA)
+    letters.fill((255, 0, 255, 0))
+    letters.fill(CYAN + (100,), pygame.Rect(40, 0, 320, 40))
+    letters.fill(CYAN + (255,), pygame.Rect(0, 0, 40, 40))
+    letters.fill(CYAN + (255,), pygame.Rect(360, 0, 40, 40))
     return summary.CardBuild(base, (
-        layer("hero", (250, 250, 250, 255), (20, 20, 100, 40), 0.1, 0.4, rise=8),
-        layer("ribbon", (250, 200, 0, 255), (20, 100, 400, 40), 0.4, 0.5, wipe=True),
-        layer("letters", (0, 200, 250, 255), (20, 200, 400, 40), 0.8, 0.4, slide=12),
+        summary.Layer("hero", hero, (20, 20), 0.1, 0.4, rise=8),
+        summary.Layer("ribbon", ribbon, (20, 100), 0.4, 0.5, wipe=True),
+        summary.Layer("letters", letters, (20, 200), 0.8, 0.4, slide=12),
     ))
 
 
@@ -305,72 +404,114 @@ def frames_of(build, monkeypatch, screen, deadline_in=8.0, fps=summary.FPS):
     summary.run_summary(screen, None, clock.t + deadline_in, lambda: False, clock,
                         sleep=clock.sleep, fps=fps)
     first = seen[0][0]
-    return [(t - first, image) for t, image in seen]
+    return [(t - first, data) for t, data in seen]
 
 
 def at(frames, seconds):
-    return min(frames, key=lambda f: abs(f[0] - seconds))[1]
+    return image(min(frames, key=lambda f: abs(f[0] - seconds))[1])
 
 
 def test_the_entrance_settles_on_exactly_the_static_card(screen, monkeypatch):
     build = staged_build()
     frames = frames_of(build, monkeypatch, screen)
-    final = pixels(build.final())
-    settled = [image for t, image in frames if summary.ENTRANCE_SECONDS + 0.05 <= t <= 7.5]
-    assert len(settled) > 100 and all(image == final for image in settled)
+    final = build.final()
+    assert final.get_at((22, 22))[:3] == PAGE                # sanity: transparent stays transparent
+    assert final.get_at((60, 135))[:3] not in (PAGE, GOLD)   # and translucent stays translucent
+    settled = [data for t, data in frames if summary.ENTRANCE_SECONDS + 0.05 <= t <= 7.5]
+    assert len(settled) > 100 and all(data == pixels(final) for data in settled)
 
 
-def test_the_card_comes_up_from_black_and_goes_back_to_it(screen, monkeypatch):
+def test_a_settled_layer_keeps_its_transparency(screen, monkeypatch):
+    """Fading a layer must leave it able to blend: restoring alpha with ``None``
+    would paint its transparent pixels straight over the page."""
     frames = frames_of(staged_build(), monkeypatch, screen)
-    assert frames[0][1] == bytes(len(frames[0][1]))          # first frame: lights down
-    rising = pygame.image.frombytes(at(frames, summary.FADE_IN / 2), SIZE, "RGB").get_at((470, 10))
-    assert (0, 0, 0) < rising[:3] < (10, 20, 40)             # then the page comes up gradually
-    assert pygame.image.frombytes(at(frames, summary.FADE_IN + 0.1), SIZE, "RGB").get_at((470, 10))[:3] \
-        == (10, 20, 40)
-    last = pygame.image.frombytes(frames[-1][1], SIZE, "RGB")
-    assert max(last.get_at((300, 120))[:3]) < 60             # nearly out by the deadline
+    for seconds in (0.55, 0.9, 1.25, 3.0):                   # hero at rest while others still move
+        frame = at(frames, seconds)
+        assert frame.get_at((22, 22))[:3] == PAGE            # its transparent border
+        assert frame.get_at((60, 40))[:3] == WHITE           # its opaque middle
+    assert at(frames, 1.3).get_at((24, 204))[:3] == CYAN
+    assert at(frames, 1.3).get_at((200, 220))[:3] not in (PAGE, CYAN, (255, 0, 255))
+
+
+def test_staging_bakes_every_layer_once_and_then_only_blits_the_page(screen):
+    build = staged_build()
+    staging = summary._Staging.prepare(build, staged=True)
+    assert staging.baked == 0 and len(staging.layers) == 3
+    staging.open(8.0, 1 / 30)
+    for t in (0.0, 0.2, 0.45, 0.7, 0.95, 1.21):
+        staging.draw(screen, t, 8.0 - t)
+    assert staging.baked == 3
+    assert pixels(screen) == pixels(build.final()) == pixels(staging.page)
+    placed = []
+    for layer in staging.layers:
+        assert layer.surface.get_alpha() == 255              # blending left switched on
+    staging.layers = tuple(placed)                           # nothing left that could move
+    staging.draw(screen, 3.0, 5.0)
+    assert pixels(screen) == pixels(build.final())
+
+
+def test_the_card_comes_up_from_the_dark_and_goes_back_to_it(screen, monkeypatch):
+    frames = frames_of(staged_build(), monkeypatch, screen)
+    corner = (470, 10)
+    first = at(frames, 0.0).get_at(corner)[:3]
+    assert (0, 0, 0) < first < (5, 10, 20)                   # first frame: one step up from black
+    rising = at(frames, summary.FADE_IN / 2).get_at(corner)[:3]
+    assert first < rising < PAGE                             # then the page comes up gradually
+    assert at(frames, summary.FADE_IN + 0.1).get_at(corner)[:3] == PAGE
+    assert at(frames, 7.5).get_at(corner)[:3] == PAGE        # holds
+    fading = at(frames, 8.0 - summary.FADE_OUT / 2).get_at(corner)[:3]
+    assert (0, 0, 0) < fading < PAGE
+    assert max(image(frames[-1][1]).get_at((300, 120))[:3]) < 60    # nearly out by the deadline
 
 
 def test_layers_arrive_in_their_own_time(screen, monkeypatch):
     frames = frames_of(staged_build(), monkeypatch, screen)
 
     def colour(seconds, xy):
-        return pygame.image.frombytes(at(frames, seconds), SIZE, "RGB").get_at(xy)[:3]
+        return at(frames, seconds).get_at(xy)[:3]
 
-    page = (10, 20, 40)
-    assert colour(0.38, (60, 120)) == page                   # ribbon not started
-    assert colour(0.6, (25, 120)) == (250, 200, 0)           # its left end has been wiped in
-    assert colour(0.6, (410, 120)) == page                   # its right end has not
-    assert colour(1.0, (410, 120)) == (250, 200, 0)
-    assert colour(0.7, (60, 220)) == page                    # letters wait for the ribbon
-    assert colour(1.3, (60, 220)) == (0, 200, 250)
-    rising = colour(0.25, (60, 40))                          # hero: part-way in, not yet solid
-    assert page < rising < (250, 250, 250)
+    assert colour(0.38, (60, 120)) == PAGE                   # ribbon not started
+    assert colour(0.6, (25, 120)) == GOLD                    # its left end has been wiped in
+    assert colour(0.6, (410, 120)) == PAGE                   # its right end has not
+    assert colour(1.0, (410, 120)) == GOLD
+    assert colour(0.7, (30, 220)) == PAGE                    # letters wait for the ribbon
+    assert colour(1.3, (30, 220)) == CYAN
+    # Part-way in, a fading layer is neither absent nor solid. The page is fully
+    # up by now, so this is the layer's own fade and nothing else.
+    arriving = colour(0.9, (50, 220))
+    assert colour(0.9, (470, 10)) == PAGE and arriving not in (PAGE, CYAN)
+    assert PAGE[2] < arriving[2] < CYAN[2]
 
 
 def test_a_moving_layer_travels_to_its_resting_place(screen, monkeypatch):
     frames = frames_of(staged_build(), monkeypatch, screen)
-    early = pygame.image.frombytes(at(frames, 0.14), SIZE, "RGB")
-    # The hero rests at y 20..59 and rises 8 px into place, so early on its
-    # bottom edge is still below where it will stop.
-    assert early.get_at((60, 63))[:3] != (10, 20, 40)
-    done = pygame.image.frombytes(at(frames, 2.0), SIZE, "RGB")
-    assert done.get_at((60, 63))[:3] == (10, 20, 40) and done.get_at((60, 59))[:3] == (250, 250, 250)
+    # The hero's solid block rests at y 30..49 and rises 8 px into place, so early
+    # on its bottom edge is still below where it will stop. Compare with the
+    # page in the same frame: the fade-in alone must not satisfy this.
+    early = at(frames, 0.14)
+    assert early.get_at((60, 53))[:3] != early.get_at((470, 10))[:3]
+    assert early.get_at((60, 31))[:3] == early.get_at((470, 10))[:3]    # and its top has not arrived
+    done = at(frames, 2.0)
+    assert done.get_at((60, 53))[:3] == PAGE and done.get_at((60, 49))[:3] == WHITE
+    assert done.get_at((60, 31))[:3] == WHITE
+    # The letters slide in from the right: their solid left block starts to the right of x 20.
+    sliding = at(frames, 0.87)
+    assert sliding.get_at((21, 220))[:3] == PAGE and sliding.get_at((62, 220))[:3] != PAGE
+    assert done.get_at((21, 220))[:3] == CYAN
 
 
-@pytest.mark.parametrize("seconds", [0.3, 1.0, 2.5])
-def test_a_short_card_skips_the_staging_and_shows_everything(screen, monkeypatch, seconds):
+@pytest.mark.parametrize("seconds", [0.14, 0.3, 1.0, 2.5])
+def test_a_short_card_skips_the_staging_and_is_never_all_dark(screen, monkeypatch, seconds):
     assert seconds < summary.STAGED_MIN
     build = staged_build()
-    frames = frames_of(build, monkeypatch, screen, deadline_in=seconds)
-    lit = [pygame.image.frombytes(image, SIZE, "RGB") for _, image in frames[1:-1]]
-    assert lit
-    for frame in lit:                                        # every layer is there in every frame
+    frames = [image(data) for _, data in frames_of(build, monkeypatch, screen, deadline_in=seconds)]
+    for frame in frames:                                     # every layer is there in every lit frame
         page = frame.get_at((470, 10))[:3]
         if page != (0, 0, 0):
             assert all(frame.get_at(xy)[:3] != page for xy in ((60, 40), (410, 120), (410, 220)))
-    brightest = max(lit, key=lambda f: sum(f.get_at((410, 220))[:3]))
-    if seconds >= summary.FADE_IN + summary.FADE_OUT + 0.2:
+    brightest = max(frames, key=lambda f: sum(f.get_at((410, 220))[:3]))
+    assert sum(brightest.get_at((410, 220))[:3]) >= 0.8 * sum(CYAN)     # it was really shown
+    if seconds >= 1.0:
         assert pixels(brightest) == pixels(build.final())
 
 
@@ -387,7 +528,7 @@ def test_untrustworthy_layer_timing_cannot_leave_the_card_incomplete(screen, mon
         summary.Layer("nan", block, (200, 0), nan, nan, wipe=True),
     ))
     frames = frames_of(build, monkeypatch, screen)
-    assert at(frames, summary.ENTRANCE_SECONDS + 0.1) == pixels(build.final())
+    assert pixels(at(frames, summary.ENTRANCE_SECONDS + 0.1)) == pixels(build.final())
 
 
 def test_layers_keep_their_draw_order_when_a_later_one_finishes_first(screen, monkeypatch):
@@ -402,43 +543,97 @@ def test_layers_keep_their_draw_order_when_a_later_one_finishes_first(screen, mo
     ))
     frames = frames_of(build, monkeypatch, screen)
     for seconds in (0.5, 0.9, 1.3, 3.0):
-        frame = pygame.image.frombytes(at(frames, seconds), SIZE, "RGB")
-        assert frame.get_at((60, 60))[:3] == (0, 0, 200)     # the overlap always shows "over"
+        assert at(frames, seconds).get_at((60, 60))[:3] == (0, 0, 200)     # the overlap shows "over"
+
+
+def test_an_instant_layer_appears_on_the_frame_it_is_due(screen):
+    base = pygame.Surface(SIZE)
+    under = pygame.Surface((80, 80), pygame.SRCALPHA)
+    under.fill((200, 0, 0, 255))
+    instant = pygame.Surface((80, 80), pygame.SRCALPHA)
+    instant.fill((0, 0, 200, 255))
+    staging = summary._Staging.prepare(summary.CardBuild(base, (
+        summary.Layer("under", under, (0, 0), 0.0, 1.2),
+        summary.Layer("instant", instant, (40, 40), 0.5, 0.0),
+    )), staged=True)
+    staging.open(8.0, 0.0)
+    staging.draw(screen, 0.49, 7.0)
+    assert screen.get_at((100, 100))[:3] == (0, 0, 0)
+    staging.draw(screen, 0.5, 7.0)                           # exactly on time, behind a moving layer
+    assert screen.get_at((100, 100))[:3] == (0, 0, 200)
 
 
 def test_the_build_is_not_drawn_on(screen, monkeypatch):
     build = staged_build()
-    before = pixels(build.base), [pixels(layer.surface) for layer in build.layers]
-    frames_of(build, monkeypatch, screen, deadline_in=3.0)
-    assert (pixels(build.base), [pixels(layer.surface) for layer in build.layers]) == before
-    assert all(layer.surface.get_alpha() in (None, 255) for layer in build.layers)
+    surfaces = [build.base, *(layer.surface for layer in build.layers)]
+    before = [pygame.image.tobytes(s, "RGBA") for s in surfaces], [s.get_alpha() for s in surfaces]
+    frames_of(build, monkeypatch, screen, deadline_in=4.0)
+    frames_of(build, monkeypatch, screen, deadline_in=1.0)   # the unstaged path as well
+    assert ([pygame.image.tobytes(s, "RGBA") for s in surfaces], [s.get_alpha() for s in surfaces]) == before
 
 
-def test_a_layer_that_cannot_be_drawn_ends_the_card_not_the_exit(screen, monkeypatch):
-    class Broken:
-        def convert_alpha(self):
-            raise pygame.error("no display")
-
-        def copy(self):
-            return self
-
-        def get_width(self):
+def test_a_layer_that_cannot_be_drawn_ends_the_card_not_the_exit(screen, monkeypatch, caplog):
+    class Broken(pygame.Surface):
+        def set_alpha(self, *args):
             raise Boom("layer exploded")
 
-    build = summary.CardBuild(pygame.Surface(SIZE), (summary.Layer("bad", Broken(), (0, 0), 0.0, 0.5),))
+    bad = Broken((40, 40), pygame.SRCALPHA)
+    monkeypatch.setattr(summary, "_display_format", lambda surface, *, alpha: surface)
+    build = summary.CardBuild(pygame.Surface(SIZE), (summary.Layer("bad", bad, (0, 0), 0.0, 0.5),))
     monkeypatch.setattr(summary, "build_card", lambda *a, **k: build)
     clock = FakeClock()
     call(screen, busy_stats(), clock)                        # must not raise
     assert clock.t - 1000.0 <= 0.5
+    assert "layer exploded" in caplog.text                   # and it failed where we meant it to
 
 
-def test_a_slow_frame_is_not_padded_with_a_full_sleep(screen, monkeypatch):
+def test_quit_while_preparing_the_layers_stops_before_the_rest(screen, drawn_art, monkeypatch):
+    block = pygame.Surface((8, 8), pygame.SRCALPHA)
+    build = summary.CardBuild(pygame.Surface(SIZE), tuple(
+        summary.Layer(f"layer{i}", block, (i * 10, 0), 0.0, 0.5) for i in range(8)))
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: build)
+    made = []
+    real = summary._Arrival
+
+    def arrival(layer):
+        made.append(layer.name)
+        return real(layer)
+
+    monkeypatch.setattr(summary, "_Arrival", arrival)
+    polls = []
+    clock = FakeClock()
+    call(screen, None, clock, poll=lambda: polls.append(1) or len(polls) >= 5)
+    assert drawn_art == [] and 1 <= len(made) <= 3
+
+
+def test_quit_while_flattening_a_short_card_stops_before_the_rest(screen, drawn_art, monkeypatch):
+    blits = []
+
+    class Counting(pygame.Surface):
+        def blit(self, *args, **kwargs):
+            blits.append(1)
+            return super().blit(*args, **kwargs)
+
+    block = pygame.Surface((8, 8), pygame.SRCALPHA)
+    build = summary.CardBuild(Counting(SIZE), tuple(
+        summary.Layer(f"layer{i}", block, (i * 10, 0), 0.0, 0.5) for i in range(8)))
+    monkeypatch.setattr(summary, "build_card", lambda *a, **k: build)
+    monkeypatch.setattr(summary, "_display_format", lambda surface, *, alpha: surface)
+    polls = []
+    clock = FakeClock()
+    call(screen, None, clock, deadline_in=1.0, poll=lambda: polls.append(1) or len(polls) >= 5)
+    assert drawn_art == [] and 1 <= len(blits) <= 3
+
+
+@pytest.mark.parametrize("deadline_in", [1.0, 4.0])          # unstaged and staged
+def test_a_slow_frame_is_not_padded_with_a_full_sleep(screen, monkeypatch, deadline_in):
     """The frame's own cost comes out of its sleep, so a slow device keeps pace."""
     monkeypatch.setattr(summary, "build_card", lambda *a, **k: staged_build())
     clock = FakeClock()
-    slept = []
+    slept, flips = [], []
 
     def flip():
+        flips.append(clock.t)
         clock.t += 0.02                                      # composing and flipping cost 20 ms
 
     def sleep(seconds):
@@ -446,12 +641,17 @@ def test_a_slow_frame_is_not_padded_with_a_full_sleep(screen, monkeypatch):
         clock.sleep(seconds)
 
     monkeypatch.setattr(pygame.display, "flip", flip)
-    summary.run_summary(screen, None, clock.t + 2.0, lambda: False, clock, sleep=sleep)
-    assert slept and max(slept) <= 1 / summary.FPS - 0.02 + 1e-9
+    summary.run_summary(screen, None, clock.t + deadline_in, lambda: False, clock, sleep=sleep)
+    frame = 1 / summary.FPS
+    assert all(pause == pytest.approx(frame - 0.02) for pause in slept[:-1])
+    assert len(flips) >= deadline_in * summary.FPS * 0.9     # so the frame rate held
+    gaps = [b - a for a, b in zip(flips, flips[1:])]
+    assert max(gaps) == pytest.approx(frame)
 
 
 def test_staging_is_part_of_the_real_card(screen):
-    """Whatever the shipped card builds, its layers obey the entrance contract."""
+    """Whatever the shipped card builds, its layers obey the entrance contract
+    and the app's own staging settles on the static card."""
     build = summary.build_card(SIZE, busy_stats())
     assert build.base.get_size() == SIZE
     for layer in build.layers:
@@ -460,3 +660,9 @@ def test_staging_is_part_of_the_real_card(screen):
         assert layer.surface.get_flags() & pygame.SRCALPHA
         assert pygame.Rect(layer.pos, layer.surface.get_size()).colliderect(pygame.Rect((0, 0), SIZE))
     assert pixels(summary.render_card(SIZE, busy_stats())) == pixels(build.final())
+    staging = summary._Staging.prepare(build, staged=True)
+    staging.open(8.0, 1 / 30)
+    for t in (0.0, 0.3, 0.6, 0.9, summary.ENTRANCE_SECONDS):
+        staging.draw(screen, t, 8.0 - t)
+    assert staging.baked == len(build.layers)
+    assert pixels(screen) == pixels(build.final())

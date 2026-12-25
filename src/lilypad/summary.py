@@ -6,13 +6,15 @@ and never trap anybody:
 
 * ``run_summary`` returns at ``deadline`` (an absolute value of the injected
   ``clock``) or as soon as ``poll()`` is truthy, whichever comes first. Setup is
-  checked against both between every unit of work, and the frame loop is capped,
-  so the worst case is the deadline plus one small step.
+  checked against both between every unit of work, the clock is read again
+  after anything that may have been slow, and the frame loop is bounded twice
+  over, so the worst case is the deadline plus one small step.
 * Every ``Exception`` is caught here, logged, and turned into a plain return.
 * Keys are ignored. ``poll()`` exists only to keep the input grab drained and to
   report a quit/SIGTERM flag: it must return a bool (truthy = stop now) and must
   *not* hand the raw event list back, or any keypress would end the card.
-* Nothing is written to disk and no randomness is used.
+* Nothing is written to disk, and the card draws no random numbers of its own
+  (the animal art it shows is built from fixed seeds, as everywhere else).
 
 This module is the loop and the staging; the picture itself is drawn once by
 ``effects.playcard``. The staged entrance is decoration on top of that contract:
@@ -23,6 +25,7 @@ too short to hold it simply fades in whole.
 from __future__ import annotations
 
 import logging
+import math
 import time
 
 import pygame
@@ -36,10 +39,13 @@ __all__ = ["CardBuild", "Layer", "animal_title", "build_card", "format_duration"
 log = logging.getLogger(__name__)
 
 FPS = 30
+MAX_FPS = 240
 FADE_IN = 0.35      # the page comes up from black
 FADE_OUT = 0.4
 # A card shorter than this skips the staging: there would be no time left to read it.
 STAGED_MIN = ENTRANCE_SECONDS + FADE_OUT + 1.0
+# How much requested sleep beyond the budget proves the clock has stopped telling the time.
+STALL_GRACE = 1.0
 
 
 def _ease(p: float) -> float:
@@ -82,9 +88,13 @@ class _Arrival:
                 target.blit(surface, (x, y), pygame.Rect(0, 0, width, surface.get_height()))
         else:
             surface.set_alpha(round(255 * e))
-            target.blit(surface, (x + round(self.slide * (1.0 - e)),
-                                  y + round(self.rise * (1.0 - e))))
-            surface.set_alpha(None)
+            try:
+                target.blit(surface, (x + round(self.slide * (1.0 - e)),
+                                      y + round(self.rise * (1.0 - e))))
+            finally:
+                # 255, never None: None switches per-pixel blending off, and the
+                # layer's transparent pixels would then paint over the page.
+                surface.set_alpha(255)
 
 
 class _Staging:
@@ -95,15 +105,33 @@ class _Staging:
     ``CardBuild.final()``. Unstaged, the page is the finished card from the start.
     """
 
-    def __init__(self, build: CardBuild, staged: bool) -> None:
-        if staged:
-            self.page = _display_format(build.base, alpha=False)
-            self.layers = tuple(_Arrival(layer) for layer in build.layers)
-        else:
-            self.page = _display_format(build.final(), alpha=False)
-            self.layers = ()
+    def __init__(self, page: pygame.Surface, layers: tuple[_Arrival, ...] = ()) -> None:
+        self.page = page
+        self.layers = layers
         self.baked = 0
+        self.fade_in, self.fade_out, self.lead = FADE_IN, FADE_OUT, 0.0
         self._scratch: pygame.Surface | None = None
+
+    @classmethod
+    def prepare(cls, build: CardBuild, staged: bool, halt=None) -> _Staging | None:
+        """Put the build into the display's format, one layer at a time; ``None``
+        the moment ``halt()`` says to stop."""
+        page = _display_format(build.base, alpha=False)
+        arrivals = []
+        for layer in build.layers:
+            if halt is not None and halt():
+                return None
+            if staged:
+                arrivals.append(_Arrival(layer))
+            else:
+                page.blit(layer.surface, layer.pos)
+        return cls(page, tuple(arrivals))
+
+    def open(self, room: float, frame: float) -> None:
+        """Fit the fades to the time there is, so a short card is not spent in the dark."""
+        self.fade_in = min(FADE_IN, max(0.0, room) / 4)
+        self.fade_out = min(FADE_OUT, max(0.0, room) / 4)
+        self.lead = frame               # the first frame is already one step up from black
 
     def draw(self, screen: pygame.Surface, t: float, remaining: float) -> None:
         layers = self.layers
@@ -111,8 +139,12 @@ class _Staging:
             arrived = layers[self.baked]
             self.page.blit(arrived.surface, arrived.pos)
             self.baked += 1
-        moving = [layer for layer in layers[self.baked:] if t > layer.start]
-        fade = min(1.0, t / FADE_IN, remaining / FADE_OUT)
+        moving = [layer for layer in layers[self.baked:] if t > layer.start or t >= layer.end]
+        fade = 1.0
+        if self.fade_in > 0:
+            fade = min(fade, (t + self.lead) / self.fade_in)
+        if self.fade_out > 0:
+            fade = min(fade, remaining / self.fade_out)
         if fade >= 1.0:
             screen.blit(self.page, (0, 0))
             for layer in moving:
@@ -128,8 +160,10 @@ class _Staging:
                 layer.place(frame, t)
         screen.fill((0, 0, 0))
         frame.set_alpha(round(255 * max(0.0, fade)))
-        screen.blit(frame, (0, 0))
-        frame.set_alpha(None)
+        try:
+            screen.blit(frame, (0, 0))
+        finally:
+            frame.set_alpha(None)       # the page is opaque: no per-pixel alpha to lose
 
 
 def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
@@ -138,12 +172,16 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
     ``poll()`` is truthy. Never raises; never overruns by more than a frame."""
     try:
         begin = clock()
-        frame = 1.0 / max(1, fps)
+        budget = deadline - begin
+        if not 0.0 < budget < math.inf:         # also false for NaN: no card without a real deadline
+            return
+        rate = min(MAX_FPS, max(1.0, float(fps)))
+        frame = 1.0 / rate
         halted = False
 
         def halt() -> bool:
             nonlocal halted
-            halted = halted or clock() >= deadline or bool(poll())
+            halted = halted or clock() >= deadline or bool(poll()) or clock() >= deadline
             return halted
 
         if halt():
@@ -151,19 +189,32 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
         build = build_card(screen.get_size(), stats, root, halt)
         if build is None or halt():
             return
-        staging = _Staging(build, staged=deadline - clock() >= STAGED_MIN)
-        # A stalled clock must not hold the exit hostage.
-        max_frames = int(max(0.0, deadline - begin) * fps * 2) + 30
+        staging = _Staging.prepare(build, deadline - clock() >= STAGED_MIN, halt)
+        if staging is None:
+            return
+        # Two bounds besides the deadline, so a clock that stalls or runs backwards
+        # cannot hold the exit hostage: a frame cap, and the sleep this loop has
+        # itself asked for, which honest time can only exceed. Both err towards
+        # leaving early.
+        max_frames = int(budget * rate * 2) + 30
+        slept = 0.0
         shown = None                    # the entrance is timed from the first frame drawn
         for _ in range(max_frames):
-            now = clock()
-            if now >= deadline or poll():
+            if clock() >= deadline or poll():
+                return
+            now = clock()               # read again: poll may have been slow
+            if now >= deadline or slept >= budget + STALL_GRACE:
                 return
             if shown is None:
                 shown = now
+                staging.open(deadline - now, frame)
             staging.draw(screen, now - shown, deadline - now)
+            if clock() >= deadline:     # a slow draw must not buy itself a flip as well
+                return
             pygame.display.flip()
             after = clock()
-            sleep(max(0.0, min(frame, frame - (after - now), deadline - after)))
+            pause = max(0.0, min(frame, frame - (after - now), deadline - after))
+            slept += pause
+            sleep(pause)
     except Exception:
         log.exception("summary card failed; continuing to exit")
