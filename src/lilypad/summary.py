@@ -13,165 +13,123 @@ and never trap anybody:
   report a quit/SIGTERM flag: it must return a bool (truthy = stop now) and must
   *not* hand the raw event list back, or any keypress would end the card.
 * Nothing is written to disk and no randomness is used.
+
+This module is the loop and the staging; the picture itself is drawn once by
+``effects.playcard``. The staged entrance is decoration on top of that contract:
+it is driven by the same clock, costs nothing once it has settled, and a card
+too short to hold it simply fades in whole.
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import time
 
 import pygame
 
-from .effects import album
-from .effects.animals import ANIMAL_LETTERS
+from .effects.playcard import (ENTRANCE_SECONDS, CardBuild, Layer, animal_title, build_card,
+                               format_duration, render_card)
+
+__all__ = ["CardBuild", "Layer", "animal_title", "build_card", "format_duration", "render_card",
+           "run_summary"]
 
 log = logging.getLogger(__name__)
 
-DESIGN_W, DESIGN_H = 1920, 1080
 FPS = 30
-FADE_IN = 0.5
+FADE_IN = 0.35      # the page comes up from black
 FADE_OUT = 0.4
-
-TEXT = (240, 245, 255)
-MUTED = (150, 170, 205)
-GOLD = (255, 214, 102)
-PANEL = (10, 20, 42, 190)
-PANEL_EDGE = (120, 165, 235, 150)
-
-_NAMES = {"trex": "T. rex", "xrayfish": "X-ray fish"}
+# A card shorter than this skips the staging: there would be no time left to read it.
+STAGED_MIN = ENTRANCE_SECONDS + FADE_OUT + 1.0
 
 
-def animal_title(name: str) -> str:
-    return _NAMES.get(name, name.replace("_", " ").title())
+def _ease(p: float) -> float:
+    """Ease-out cubic: quick to arrive, gentle to settle."""
+    p = min(1.0, max(0.0, p))
+    return 1.0 - (1.0 - p) ** 3
 
 
-def format_duration(seconds: float) -> str:
-    """Parent-friendly time: ``0 min``, ``<1 min``, ``42 min``, ``1 h 05 min``."""
-    seconds = max(0.0, float(seconds)) if math.isfinite(seconds) else 0.0
-    if seconds <= 0:
-        return "0 min"
-    if seconds < 60:
-        return "<1 min"
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return f"{minutes} min"
-    return f"{minutes // 60} h {minutes % 60:02d} min"
+def _display_format(surface: pygame.Surface, *, alpha: bool) -> pygame.Surface:
+    """A private copy in the display's pixel format, so later blits take the fast path."""
+    try:
+        return surface.convert_alpha() if alpha else surface.convert()
+    except pygame.error:
+        return surface.copy()
 
 
-def _fit_font(text: str, max_width: int, size: int) -> pygame.font.Font:
-    while size > 12:
-        font = album._font(size)
-        if font.size(text)[0] <= max_width:
-            return font
-        size -= 4
-    return album._font(12)
+class _Arrival:
+    """One layer and when it arrives. Whatever the build asked for, it is at rest
+    by ``ENTRANCE_SECONDS``: bad timing data can make the entrance plain, never
+    leave part of the card missing."""
+
+    __slots__ = ("surface", "pos", "start", "end", "rise", "slide", "wipe")
+
+    def __init__(self, layer: Layer) -> None:
+        self.surface = _display_format(layer.surface, alpha=True)
+        self.pos = (int(layer.pos[0]), int(layer.pos[1]))
+        self.start = min(ENTRANCE_SECONDS, max(0.0, float(layer.start)))
+        self.end = min(ENTRANCE_SECONDS, self.start + max(0.0, float(layer.duration)))
+        self.rise, self.slide, self.wipe = int(layer.rise), int(layer.slide), bool(layer.wipe)
+
+    def place(self, target: pygame.Surface, t: float) -> None:
+        span = self.end - self.start
+        e = _ease((t - self.start) / span) if span > 0 else 1.0
+        surface, (x, y) = self.surface, self.pos
+        if e >= 1.0:
+            target.blit(surface, (x, y))
+        elif self.wipe:
+            width = int(surface.get_width() * e)
+            if width > 0:
+                target.blit(surface, (x, y), pygame.Rect(0, 0, width, surface.get_height()))
+        else:
+            surface.set_alpha(round(255 * e))
+            target.blit(surface, (x + round(self.slide * (1.0 - e)),
+                                  y + round(self.rise * (1.0 - e))))
+            surface.set_alpha(None)
 
 
-def _gradient(size: tuple[int, int]) -> pygame.Surface:
-    w, h = size
-    surface = pygame.Surface(size)
-    top, bottom = (9, 15, 32), (22, 44, 78)
-    for y in range(h):
-        k = y / max(1, h - 1)
-        pygame.draw.line(surface, tuple(round(a + (b - a) * k) for a, b in zip(top, bottom)),
-                         (0, y), (w, y))
-    return surface
+class _Staging:
+    """Draws the card as it looks ``t`` seconds after it first appeared.
 
+    Layers that have arrived are baked into ``page`` in draw order, so once the
+    entrance is over a frame is one opaque blit and what holds on screen is
+    ``CardBuild.final()``. Unstaged, the page is the finished card from the start.
+    """
 
-def _panel(surface: pygame.Surface, rect: pygame.Rect, radius: int) -> None:
-    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
-    pygame.draw.rect(layer, PANEL, layer.get_rect(), border_radius=radius)
-    pygame.draw.rect(layer, PANEL_EDGE, layer.get_rect(), width=2, border_radius=radius)
-    surface.blit(layer, rect.topleft)
+    def __init__(self, build: CardBuild, staged: bool) -> None:
+        if staged:
+            self.page = _display_format(build.base, alpha=False)
+            self.layers = tuple(_Arrival(layer) for layer in build.layers)
+        else:
+            self.page = _display_format(build.final(), alpha=False)
+            self.layers = ()
+        self.baked = 0
+        self._scratch: pygame.Surface | None = None
 
-
-def _text(surface, text, size, colour, *, center=None, midleft=None, max_width=None):
-    font = _fit_font(text, max_width, size) if max_width else album._font(size)
-    image = font.render(text, True, colour)
-    rect = image.get_rect()
-    if center is not None:
-        rect.center = center
-    elif midleft is not None:
-        rect.midleft = midleft
-    surface.blit(image, rect)
-    return rect
-
-
-def render_card(size: tuple[int, int], stats, root=None, halt=None) -> pygame.Surface | None:
-    """Draw the whole card once. ``halt()`` is polled between portraits; if it
-    reports True the build is abandoned and ``None`` is returned."""
-    w, h = size
-    s = min(w / DESIGN_W, h / DESIGN_H)
-    ox, oy = (w - DESIGN_W * s) / 2, (h - DESIGN_H * s) / 2
-
-    def X(v):
-        return round(ox + v * s)
-
-    def Y(v):
-        return round(oy + v * s)
-
-    def S(v):
-        return max(1, round(v * s))
-
-    backdrop = album.load_backdrop(album.album_assets(root).get("card"), size)
-    card = backdrop.copy() if backdrop is not None else _gradient(size)
-    if card.get_bitsize() < 24:
-        card = card.convert()
-
-    _text(card, "Today's play", S(110), TEXT, center=(X(960), Y(88)))
-
-    letters = frozenset(stats.letters_found)
-    favourite = stats.favourite
-
-    # --- three stat tiles --------------------------------------------------
-    tiles = (
-        (format_duration(stats.time_played), "Time played"),
-        (str(stats.parties), "Parties earned" if stats.parties != 1 else "Party earned"),
-        (format_duration(stats.longest_streak), "Longest streak"),
-    )
-    tile_w, tile_h, tile_gap = 310, 250, 30
-    for i, (value, label) in enumerate(tiles):
-        rect = pygame.Rect(X(128 + i * (tile_w + tile_gap)), Y(200), S(tile_w), S(tile_h))
-        _panel(card, rect, S(28))
-        _text(card, value, S(92), GOLD, center=(rect.centerx, rect.y + S(110)),
-              max_width=S(tile_w - 40))
-        _text(card, label, S(40), MUTED, center=(rect.centerx, rect.y + S(196)),
-              max_width=S(tile_w - 40))
-
-    # --- favourite animal --------------------------------------------------
-    fav_rect = pygame.Rect(X(1170), Y(200), S(622), S(tile_h))
-    _panel(card, fav_rect, S(28))
-    _text(card, "Favourite animal", S(40), MUTED, center=(fav_rect.centerx, fav_rect.y + S(40)))
-    if favourite is not None and not (halt and halt()):
-        art = album.portrait(favourite, S(160))
-        card.blit(art, (fav_rect.x + S(36), fav_rect.y + S(68)))
-        times = stats.animal_counts.get(favourite, 0)
-        _text(card, animal_title(favourite), S(66), TEXT,
-              midleft=(fav_rect.x + S(36 + 160 + 28), fav_rect.y + S(128)),
-              max_width=S(622 - 36 - 160 - 28 - 24))
-        _text(card, f"{times} time{'s' if times != 1 else ''}", S(40), MUTED,
-              midleft=(fav_rect.x + S(36 + 160 + 28), fav_rect.y + S(188)))
-    else:
-        _text(card, "Not met yet", S(56), MUTED, center=(fav_rect.centerx, fav_rect.y + S(150)))
-
-    # --- A-Z grid ----------------------------------------------------------
-    found = sum(1 for letter in ANIMAL_LETTERS if letter in letters)
-    _text(card, f"Letters found: {found} of 26", S(54), TEXT, center=(X(960), Y(548)))
-    cols, cell_w, cell_h, edge = 13, 128, 184, 108
-    x0 = 960 - cols * cell_w / 2
-    for index, (letter, animal) in enumerate(ANIMAL_LETTERS.items()):
-        if halt and halt():
-            return None
-        col, row = index % cols, index // cols
-        cx = x0 + col * cell_w + cell_w / 2
-        top = 604 + row * (cell_h + 16)
-        lit = letter in letters
-        art = (album.portrait if lit else album.dim_portrait)(animal, S(edge))
-        card.blit(art, (round(X(cx) - art.get_width() / 2), Y(top)))
-        _text(card, letter, S(40), GOLD if lit else (95, 108, 135),
-              center=(X(cx), Y(top + edge + 26)))
-    return card
+    def draw(self, screen: pygame.Surface, t: float, remaining: float) -> None:
+        layers = self.layers
+        while self.baked < len(layers) and t >= layers[self.baked].end:
+            arrived = layers[self.baked]
+            self.page.blit(arrived.surface, arrived.pos)
+            self.baked += 1
+        moving = [layer for layer in layers[self.baked:] if t > layer.start]
+        fade = min(1.0, t / FADE_IN, remaining / FADE_OUT)
+        if fade >= 1.0:
+            screen.blit(self.page, (0, 0))
+            for layer in moving:
+                layer.place(screen, t)
+            return
+        frame = self.page
+        if moving:
+            if self._scratch is None:
+                self._scratch = self.page.copy()
+            frame = self._scratch
+            frame.blit(self.page, (0, 0))
+            for layer in moving:
+                layer.place(frame, t)
+        screen.fill((0, 0, 0))
+        frame.set_alpha(round(255 * max(0.0, fade)))
+        screen.blit(frame, (0, 0))
+        frame.set_alpha(None)
 
 
 def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
@@ -179,7 +137,7 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
     """Show the card until ``deadline`` (absolute, on ``clock``) or until
     ``poll()`` is truthy. Never raises; never overruns by more than a frame."""
     try:
-        start = clock()
+        begin = clock()
         frame = 1.0 / max(1, fps)
         halted = False
 
@@ -190,27 +148,22 @@ def run_summary(screen, stats, deadline, poll, clock=time.monotonic, *,
 
         if halt():
             return
-        card = render_card(screen.get_size(), stats, root, halt)
-        if card is None or halt():
+        build = build_card(screen.get_size(), stats, root, halt)
+        if build is None or halt():
             return
-        try:
-            card = card.convert()
-        except pygame.error:
-            pass
+        staging = _Staging(build, staged=deadline - clock() >= STAGED_MIN)
         # A stalled clock must not hold the exit hostage.
-        max_frames = int(max(0.0, deadline - start) * fps * 2) + 30
+        max_frames = int(max(0.0, deadline - begin) * fps * 2) + 30
+        shown = None                    # the entrance is timed from the first frame drawn
         for _ in range(max_frames):
             now = clock()
             if now >= deadline or poll():
                 return
-            fade = min(1.0, (now - start) / FADE_IN, max(0.0, (deadline - now)) / FADE_OUT)
-            if fade < 1.0:
-                screen.fill((0, 0, 0))
-                card.set_alpha(round(255 * max(0.0, fade)))
-            else:
-                card.set_alpha(None)
-            screen.blit(card, (0, 0))
+            if shown is None:
+                shown = now
+            staging.draw(screen, now - shown, deadline - now)
             pygame.display.flip()
-            sleep(max(0.0, min(frame, deadline - clock())))
+            after = clock()
+            sleep(max(0.0, min(frame, frame - (after - now), deadline - after)))
     except Exception:
         log.exception("summary card failed; continuing to exit")

@@ -73,7 +73,8 @@ animal_art = "drawn"
     monkeypatch.setattr(synthetic, "SyntheticInputBackend", lambda **kw: device)
     card_started = []
     # Keep setup deterministic. run_summary owns its real deadline and poll loop.
-    monkeypatch.setattr(summary, "render_card", lambda size, *args: pygame.Surface(size))
+    monkeypatch.setattr(summary, "build_card",
+                        lambda size, *args: summary.CardBuild(pygame.Surface(size)))
     observations = []
 
     def observe(screen, stats, deadline, poll, **kwargs):
