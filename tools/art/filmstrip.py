@@ -1,0 +1,350 @@
+"""Film strips of what a child's keypresses do, drawn by the app's own pipeline.
+
+Each scenario feeds timed key events through the real mapper, effect engine and
+audio engine on a virtual 60 fps clock, then writes:
+
+  <scenario>.png    a contact sheet of the frames at the listed times
+  <scenario>.json   per-frame numbers (motion, new pixels, brightness, live
+                    effects), the sounds that would have played, and the time
+                    the screen took to settle after the last press
+
+Scenarios: one:KEY, repeat:KEY, hold:KEY, mash, tour, idle. KEY is an evdev key
+name without KEY_ (C, 3, SPACE, ENTER, F8, LEFT).
+
+    python tools/art/filmstrip.py --out work/strips one:C repeat:C mash tour
+    python tools/art/filmstrip.py --out work/legacy --config config.legacy.toml one:C
+
+It runs headless and offline, and never opens a window.
+"""
+
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+FPS = 60
+SEED = 319
+WARMUP = 3.0          # seconds of untouched pond before the first press
+THUMB_W = 480
+LABEL_H = 34
+COLUMNS = 4
+PIXEL_STEP = 28       # a channel has to move this far to count as changed
+SETTLE_HOLD = 0.5     # seconds the motion must stay low to call the screen settled
+
+# Three palm slaps: keys that sit under one small hand, landing within 30 ms.
+_SLAPS = (("D", "F", "G", "C", "V", "R"), ("J", "K", "L", "M", "COMMA", "I"),
+          ("SPACE", "B", "N", "H", "G"))
+
+
+def _tap(key, at, held=0.12):
+    return [(at, key, True), (at + held, key, False)]
+
+
+def script_for(name):
+    """(key events, capture times) for a scenario. Times are seconds after the warm-up."""
+    kind, _, key = name.partition(":")
+    key = key.upper() or "C"
+    if kind == "one":
+        return _tap(key, 0.0), (-0.02, 0.05, 0.25, 0.5, 1.0, 2.0, 4.0, 7.0)
+    if kind == "repeat":
+        events = [e for i in range(5) for e in _tap(key, i * 0.7)]
+        return events, (0.3, 1.0, 1.7, 2.4, 3.1, 4.5, 6.5, 9.5)
+    if kind == "hold":
+        return _tap(key, 0.0, held=3.0), (0.1, 0.5, 1.0, 2.0, 3.0, 3.5, 5.0, 8.0)
+    if kind == "mash":
+        events = []
+        for i, slap in enumerate(_SLAPS):
+            for j, k in enumerate(slap):
+                events += _tap(k, i * 1.2 + j * 0.006, held=0.25)
+        return events, (0.05, 0.3, 1.0, 1.5, 2.7, 3.6, 5.5, 8.5)
+    if kind == "tour":
+        keys = ("C", "D", "3", "SPACE", "G", "ENTER")
+        events = [e for i, k in enumerate(keys) for e in _tap(k, i * 1.6)]
+        return events, tuple(i * 1.6 + 0.9 for i in range(6)) + (11.0, 14.0)
+    if kind == "idle":
+        return [], (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0)
+    raise ValueError(f"Unknown scenario: {name}")
+
+
+def build_audio(app, cfg, log):
+    """The app's own audio engine on a dummy device, recording instead of sounding."""
+
+    class RecordingAudio(app.PlaygroundAudio):
+        now = 0.0
+
+        def _play(self, *names):
+            played = next((n for n in names if self._get(n) is not None), None)
+            log.append({"t": round(self.now, 3), "cue": played or names[0], "found": played is not None})
+            super()._play(*names)
+
+        def _speak(self, group, sound, now):
+            spoken = super()._speak(group, sound, now)
+            log.append({"t": round(now, 3), "voice": group, "clip": self._asked.get(group),
+                        "seconds": round(sound.get_length(), 2) if sound is not None else 0.0,
+                        "spoken": spoken})
+            return spoken
+
+    audio = RecordingAudio(
+        Path("assets/sounds/generated"), mute=cfg.audio.mute, volume=cfg.audio.volume,
+        voice=cfg.audio.voice, phrases=cfg.audio.phrases, count_aloud=cfg.audio.count_aloud,
+        party_show=cfg.music.party_show, key_notes=cfg.music.key_notes, tunes=cfg.music.tunes,
+        tune_volume=cfg.music.tune_volume, background_folder=Path(cfg.music.background_folder),
+        fade_after=cfg.music.fade_after, reward_seconds=cfg.music.reward_seconds,
+        reward_presses=cfg.music.reward_presses, reward_window=cfg.music.reward_window,
+        reward_rule=cfg.music.reward_rule, reward_animals=cfg.music.reward_animals,
+        reward_min_gap=cfg.music.reward_min_gap, bundled_tracks=cfg.music.bundled_tracks,
+        reward_source=cfg.music.reward_source, party_volume=cfg.music.party_volume,
+        party_duck=cfg.music.party_duck)
+    audio._asked = {}
+    audio._clock = lambda: audio.now
+    loader = getattr(audio, "voice_loader", None)
+    for method in ("get", "get_packaged"):
+        original = getattr(loader, method, None)
+        if original is None:
+            continue
+
+        def asked(group, key, _original=original):
+            audio._asked[group] = str(key)
+            return _original(group, key)
+        setattr(loader, method, asked)
+    return audio
+
+
+def live_effects(eng):
+    """What is on screen by class name, so a strip can say how crowded it is."""
+    counts = Counter(type(e).__name__ for e in getattr(eng, "effects", ()))
+    particles = getattr(eng, "particles", None)
+    if particles is not None:
+        try:
+            counts["particles"] = len(particles)
+        except TypeError:
+            pass
+    return dict(sorted(counts.items()))
+
+
+def run_scenario(pygame, np, app, cfg, name, size, out, root):
+    from lilypad.effects.engine import EffectEngine
+    from lilypad.input.base import KeyEvent
+    from lilypad.input.mapper import KeyMapper
+
+    events, shots = script_for(name)
+    sounds = []
+    surface = pygame.display.get_surface()
+    surface.fill((0, 0, 0))
+    eng = EffectEngine.from_config(size, cfg, rng=random.Random(SEED), lily_seed=SEED, root=root)
+    audio = build_audio(app, cfg, sounds)
+    mapper = KeyMapper(chord_window=cfg.effects.chord_window)
+    eng.on_animal = lambda animal, now: audio.note_animal(animal, now)
+    if getattr(eng, "storybook", None) is not None:
+        eng.storybook.on_show.append(audio.storybook_shown)
+
+    def handle(action, now):
+        audio.on_action(action)
+        eng.spawn(action, now)
+        if eng.praise:
+            audio.narrate(eng.praise, now)
+            eng.praise = None
+
+    def step(now, due):
+        audio.now = now
+        for _, key, pressed in due:
+            if pressed:
+                woke = eng.wake(now)
+                eng.attract_key(key)
+            for action in mapper.feed(KeyEvent(name=key, pressed=pressed, ts=now)):
+                handle(action, now)
+            if pressed:
+                if woke:
+                    audio.narrate("lily_hi", now)
+                audio.notify_activity(now)
+        for action in mapper.poll_holds(now):
+            handle(action, now)
+        if eng.consume_celebration():
+            audio.on_celebration()
+        if not cfg.music.party_show:
+            eng.update(1 / FPS, now)
+            audio.set_idle(eng.attract is not None)
+        audio.tick(now)
+        if audio.consume_party_started():
+            eng.start_party(now, audio.beat_clock)
+        elif eng.party and not audio.party_active:
+            eng.end_party(now)
+        elif eng.party and audio.beat_clock is not None and eng.beat_clock is not audio.beat_clock:
+            eng.set_party_clock(audio.beat_clock)
+        if cfg.music.party_show:
+            eng.update(1 / FPS, now)
+            audio.set_idle(eng.attract is not None)
+        eng.draw(surface)
+        if not eng.asleep:
+            app._draw_party_meter(surface, audio.reward_progress)
+            if getattr(eng, "album", None) is not None:
+                eng.album.draw(surface)
+
+    def pixels():
+        return pygame.surfarray.array3d(surface).astype(np.int16)
+
+    def changed(a, b):
+        return np.abs(a - b).max(axis=2) > PIXEL_STEP
+
+    warm = round(WARMUP * FPS)
+    queue = sorted((warm + round(t * FPS), k, p) for t, k, p in events)
+    shot_ticks = {warm + round(t * FPS): t for t in shots}
+    last_press = max((tick for tick, _, pressed in queue if pressed), default=warm)
+    end = max(max(shot_ticks), last_press + round(12 * FPS))
+    rest = previous = None
+    motion, frames = [], []
+    try:
+        eng.wake(0.)
+        for tick in range(1, end + 1):
+            due = [e for e in queue if e[0] == tick]
+            step(tick / FPS, due)
+            now_px = pixels()
+            if tick == warm - 1:
+                rest = now_px
+            motion.append(float(changed(now_px, previous).mean()) if previous is not None else 0.0)
+            previous = now_px
+            if tick in shot_ticks:
+                luma = now_px @ np.array((0.2126, 0.7152, 0.0722))
+                new = changed(now_px, rest) if rest is not None else np.zeros(luma.shape, bool)
+                xs, ys = np.nonzero(new)
+                frames.append({
+                    "t": shot_ticks[tick], "image": surface.copy(),
+                    "keys_down": sorted(k for t, k, p in queue if p and t <= tick
+                                        and not any(t2 > t and t2 <= tick and k2 == k and not p2
+                                                    for t2, k2, p2 in queue)),
+                    "motion_pct": round(100 * motion[-1], 2),
+                    "new_pct": round(100 * float(new.mean()), 2),
+                    "new_box": ([round(float(xs.min()) / size[0], 3), round(float(ys.min()) / size[1], 3),
+                                 round(float(xs.max()) / size[0], 3), round(float(ys.max()) / size[1], 3)]
+                                if xs.size else None),
+                    "luma_mean": round(float(luma.mean()), 1),
+                    "luma_p95": round(float(np.percentile(luma, 95)), 1),
+                    "live": live_effects(eng),
+                })
+    finally:
+        if hasattr(eng, "close"):
+            eng.close()
+        audio.close()
+
+    ambient = max(motion[round(FPS):warm - 1]) if warm > FPS + 1 else 0.0
+    quiet = max(ambient * 1.5, 0.0005)
+    settled, run = None, 0
+    for tick in range(last_press, end):
+        run = run + 1 if motion[tick] <= quiet else 0
+        if run >= round(SETTLE_HOLD * FPS):
+            settled = (tick - run + 1 - last_press) / FPS
+            break
+    peak = max(motion[warm:end], default=0.0)
+    report = {
+        "scenario": name, "size": list(size), "config": str(cfg_path_name(cfg)),
+        "presses": [{"t": round((tick - warm) / FPS, 3), "key": k} for tick, k, p in queue if p],
+        "ambient_motion_pct": round(100 * ambient, 3),
+        "peak_motion_pct": round(100 * peak, 2),
+        "settle_seconds_after_last_press": None if settled is None else round(settled, 2),
+        "frames": [{k: v for k, v in f.items() if k != "image"} for f in frames],
+        "sounds": [dict(s, t=round(s["t"] - WARMUP, 3)) for s in sounds if s["t"] >= WARMUP - 0.05],
+    }
+    stem = name.replace(":", "-")
+    (out / (stem + ".json")).write_text(json.dumps(report, indent=1), encoding="utf-8")
+    sheet(pygame, frames, size, out / (stem + ".png"), report)
+    return report
+
+
+def cfg_path_name(cfg):
+    return getattr(cfg, "_source", "config")
+
+
+def sheet(pygame, frames, size, path, report):
+    thumb = (THUMB_W, round(THUMB_W * size[1] / size[0]))
+    rows = -(-len(frames) // COLUMNS)
+    board = pygame.Surface((COLUMNS * thumb[0], rows * (thumb[1] + LABEL_H) + LABEL_H))
+    board.fill((18, 18, 22))
+    font = pygame.font.Font(None, 20)
+    settle = report["settle_seconds_after_last_press"]
+    title = (f"{report['scenario']}   presses: "
+             + " ".join(f"{p['key']}@{p['t']:g}" for p in report["presses"][:14])
+             + f"   settles {'never' if settle is None else f'{settle:g}s'} after last press"
+             + f"   peak motion {report['peak_motion_pct']:g}%")
+    board.blit(font.render(title, True, (255, 232, 150)), (8, 9))
+    for i, frame in enumerate(frames):
+        x, y = (i % COLUMNS) * thumb[0], LABEL_H + (i // COLUMNS) * (thumb[1] + LABEL_H)
+        board.blit(pygame.transform.smoothscale(frame["image"], thumb), (x, y))
+        pygame.draw.rect(board, (70, 70, 80), (x, y, *thumb), 1)
+        held = "+".join(frame["keys_down"][:4]) or "-"
+        text = (f"t={frame['t']:+.2f}s  held {held}  moving {frame['motion_pct']:g}%  "
+                f"new {frame['new_pct']:g}%  luma {frame['luma_mean']:g}")
+        board.blit(font.render(text, True, (232, 232, 236)), (x + 6, y + thumb[1] + 9))
+    pygame.image.save(board, path)
+
+
+def run(args):
+    src = args.src.resolve()
+    sys.path.insert(0, str(src))
+    os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    os.chdir(src.parent)    # the app resolves its generated sounds from the repo root
+    import numpy as np
+    import pygame
+    from lilypad import __main__ as app
+    from lilypad import config
+    from lilypad.effects import animal_art, animals, critter, glow, letters
+    from lilypad.effects.assets import asset_root
+    from lilypad.effects.layout import layout_for
+
+    path = args.config.resolve() if args.config else src.parent / "config.toml"
+    cfg = config.load(path)
+    try:
+        cfg._source = path.name
+    except (AttributeError, TypeError):
+        pass
+    size = tuple(map(int, args.size.split("x")))
+    random.seed(SEED)
+    pygame.init()
+    try:
+        pygame.display.set_mode(size)
+        args.out.mkdir(parents=True, exist_ok=True)
+        root = asset_root(kiosk=False)
+        animal_art.set_art_mode(cfg.effects.animal_art, root=root)
+        critter.set_pip_art(cfg.effects.pip_art, root=root)
+        letters.set_letter_art(cfg.effects.animal_art, root=root)
+        letters.set_eye_art(cfg.effects.animal_art, root=root)
+        glow.set_fx_style(cfg.effects.fx_style, root=root)
+        animals.prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
+                        layout=layout_for(cfg.scene.world))
+        for name in args.scenario:
+            report = run_scenario(pygame, np, app, cfg, name, size, args.out, root)
+            settle = report["settle_seconds_after_last_press"]
+            print(f"{name}: settles {'never' if settle is None else f'{settle:g}s'}, "
+                  f"peak motion {report['peak_motion_pct']:g}%, {len(report['sounds'])} sounds")
+    finally:
+        pygame.quit()
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("scenario", nargs="+", help="one:KEY repeat:KEY hold:KEY mash tour idle")
+    p.add_argument("--src", type=Path, default=ROOT / "src")
+    p.add_argument("--config", type=Path)
+    p.add_argument("--size", default="1280x720")
+    p.add_argument("--out", type=Path, default=Path("work/strips"))
+    p.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)
+    argv = sys.argv[1:] if argv is None else argv
+    args = p.parse_args(argv)
+    for name in args.scenario:
+        script_for(name)
+    if args._worker:
+        run(args)
+    else:
+        args.out = args.out.resolve()
+        env = dict(os.environ, PYTHONHASHSEED="0", PYGAME_HIDE_SUPPORT_PROMPT="1")
+        rest = [a for a in argv if a != "--out" and Path(a).resolve() != args.out]
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--_worker", "--out", str(args.out), *rest],
+                       env=env, check=True)
+
+
+if __name__ == "__main__":
+    main()
