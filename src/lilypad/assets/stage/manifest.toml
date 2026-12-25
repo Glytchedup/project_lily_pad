@@ -1,0 +1,340 @@
+schema = 1
+style = "A"
+
+[animals.alligator]
+anchor = [0.5, 0.937381404174573]
+back_at = [0.5985576923076923, 0.07020872865275142]
+eye_at = [0.6275265598624472, 0.20743515420853686]
+faces_left = false
+frames = { blink = "alligator/blink.webp", idle = "alligator/idle.webp", step = "alligator/step.webp" }
+native_height = 527
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:f8e301ea861aed6737f9f8306d645262068250b5f000ebd2a6f5a5ede2ee7757"
+view = "side"
+
+[animals.bear]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5005924170616114, 0.10714285714285714]
+eye_at = [0.6846104630468184, 0.3417769365900352]
+faces_left = false
+frames = { blink = "bear/blink.webp", idle = "bear/idle.webp", step = "bear/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:75a96f38e006179cf6182584a7e7fa38e930cd3fb8914f4505f0557d18af639b"
+view = "side"
+
+[animals.brachiosaurus]
+anchor = [0.5, 0.9425]
+back_at = [0.5054719562243503, 0.4625]
+eye_at = [0.7641757200392595, 0.1558354495294939]
+faces_left = false
+frames = { blink = "brachiosaurus/blink.webp", idle = "brachiosaurus/idle.webp", step = "brachiosaurus/step.webp" }
+native_height = 800
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5e707f52476c0fef6b8b4bb0eba88b2a634dded8f15f6e7acf6ea64d33628fb3"
+view = "side"
+
+[animals.cow]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5, 0.1]
+eye_at = [0.3565490832330211, 0.3289336263873301]
+faces_left = false
+frames = { blink = "cow/blink.webp", idle = "cow/idle.webp" }
+native_height = 700
+prompt_id = "sheet-front-v1"
+source_hash = "sha256:30f04253ed2a3c02fb80006a5e5b2ed112c54fa489f0c2429be4eddd37fabf83"
+view = "front"
+
+[animals.duck]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5165137614678899, 0.05714285714285714]
+eye_at = [0.36169330559471574, 0.33374257459160256]
+faces_left = false
+frames = { blink = "duck/blink.webp", idle = "duck/idle.webp" }
+native_height = 700
+prompt_id = "sheet-front-v1"
+source_hash = "sha256:6650eb1889ce469840a1bacad01df714986f710d6267adbb1480bddd24281f2c"
+view = "front"
+
+[animals.elephant]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.4180672268907563, 0.05714285714285714]
+eye_at = [0.6990209339774557, 0.31788185531817803]
+faces_left = false
+frames = { blink = "elephant/blink.webp", idle = "elephant/idle.webp", step = "elephant/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5fe450ab177c81c01d614cfd563e3579e1cbfb197bb5b28b2109dd0c54834f6a"
+view = "side"
+
+[animals.fox]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5325757575757576, 0.08142857142857143]
+eye_at = [0.7022581408623259, 0.3508163417534345]
+faces_left = false
+frames = { blink = "fox/blink.webp", idle = "fox/idle.webp", step = "fox/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:bcc0c5298f06d2a9af7de3ad861740f8a46bd430d2755fd35864113b3329e32b"
+view = "side"
+
+[animals.giraffe]
+anchor = [0.5, 0.9411111111111111]
+back_at = [0.5971599402092675, 0.07]
+eye_at = [0.708061779490351, 0.1767991318400038]
+faces_left = false
+frames = { blink = "giraffe/blink.webp", idle = "giraffe/idle.webp", step = "giraffe/step.webp" }
+native_height = 900
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5dcb0d771909d1f863a5d9f438ed3348b17d2df19da798cdc501172e8cc50909"
+view = "side"
+
+[animals.horse]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5987215909090909, 0.15571428571428572]
+eye_at = [0.7506186022534796, 0.25318697146760316]
+faces_left = false
+frames = { blink = "horse/blink.webp", idle = "horse/idle.webp", step = "horse/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:b1b68d3fc6f0be3da2476812555c60906ebe8553bdec348aff41014dd40a8614"
+view = "side"
+
+[animals.iguana]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5956659619450317, 0.11142857142857143]
+eye_at = [0.7228883765497233, 0.20703695320504736]
+faces_left = false
+frames = { blink = "iguana/blink.webp", idle = "iguana/idle.webp", step = "iguana/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:201c7f239ab5efa92ae0ca9e6f88e5f804bf8aa0c110fd9ec08b6169a3a38cef"
+view = "side"
+
+[animals.jellyfish]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5009191176470589, 0.05714285714285714]
+eye_at = [0.5095890686629638, 0.31056753617729227]
+faces_left = false
+frames = { blink = "jellyfish/blink.webp", idle = "jellyfish/idle.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:22527742ed891dc0b619f4cf7142e82b95f23c1d282b87408092851069bd152a"
+view = "side"
+
+[animals.koala]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.40107361963190186, 0.09857142857142857]
+eye_at = [0.6110346088883629, 0.3939994168334054]
+faces_left = false
+frames = { blink = "koala/blink.webp", idle = "koala/idle.webp", step = "koala/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:668f6e0c48bfcd1023b49000ddc8fe45fee7795e3fd06c6e68f1cd635d52182c"
+view = "side"
+
+[animals.lion]
+anchor = [0.5, 0.9385714285714286]
+back_at = [0.5986005089058524, 0.07]
+eye_at = [0.7138378626220869, 0.34914763326783477]
+faces_left = false
+frames = { blink = "lion/blink.webp", idle = "lion/idle.webp", step = "lion/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:a0e7b92ac6c3d9da26c67d701f0b728e7db3d8dbe7a6e52c79f929c2e26b9a3f"
+view = "side"
+
+[animals.monkey]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5983910891089109, 0.12]
+eye_at = [0.6816602860806227, 0.3473813634698896]
+faces_left = false
+frames = { blink = "monkey/blink.webp", idle = "monkey/idle.webp", step = "monkey/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:7f4cf88d3f53ee89889c244d7b63c2f630bb4b7331d7e5d0670788bb786c81db"
+view = "side"
+
+[animals.narwhal]
+anchor = [0.5, 0.9412628487518355]
+back_at = [0.5995192307692307, 0.22173274596182085]
+eye_at = [0.6385378896606346, 0.4560386327818875]
+faces_left = false
+frames = { blink = "narwhal/blink.webp", idle = "narwhal/idle.webp" }
+native_height = 681
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:7e20514934df2fccea4d5004162d7c59a4f1a0fae44e428e7e20225a6684d973"
+view = "side"
+
+[animals.owl]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5920863309352518, 0.16714285714285715]
+eye_at = [0.7696785719692955, 0.63448913059808]
+faces_left = false
+frames = { blink = "owl/blink.webp", idle = "owl/idle.webp", step = "owl/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5ff7e0ebba6143fa960cc41cbd996e2b2f3e3901558cfec0553db3f6e9817773"
+view = "side"
+
+[animals.pig]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.4986468200270636, 0.08142857142857143]
+eye_at = [0.3411488826172676, 0.3802628034480573]
+faces_left = false
+frames = { blink = "pig/blink.webp", idle = "pig/idle.webp" }
+native_height = 700
+prompt_id = "sheet-front-v1"
+source_hash = "sha256:236890af8c619ef64935a5e282e1676c1b11b8de300c60f03bc90db42cefcec3"
+view = "front"
+
+[animals.pterodactyl]
+anchor = [0.5, 0.9042857142857142]
+back_at = [0.5157194679564692, 0.05714285714285714]
+eye_at = [0.7062015503875969, 0.5027685492801772]
+faces_left = false
+frames = { blink = "pterodactyl/blink.webp", idle = "pterodactyl/idle.webp", step = "pterodactyl/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:c12b1ca205ac894acd5950ac90b8321f5d51ef1d6b00a9df0ae94e3d285d5e76"
+view = "side"
+
+[animals.quail]
+anchor = [0.5, 0.9342857142857143]
+back_at = [0.533205619412516, 0.12142857142857143]
+eye_at = [0.772425925387456, 0.44784941003428397]
+faces_left = false
+frames = { blink = "quail/blink.webp", idle = "quail/idle.webp", step = "quail/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:f006ca14cda09c619502b372ef56a46f345449fc5e60cae67e5c7b513a9602c7"
+view = "side"
+
+[animals.rabbit]
+anchor = [0.5, 0.9428571428571428]
+back_at = [0.4567233384853168, 0.055714285714285716]
+eye_at = [0.6361809923130678, 0.4080734885082711]
+faces_left = false
+frames = { blink = "rabbit/blink.webp", idle = "rabbit/idle.webp", step = "rabbit/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:599d673a8b1f1ae9d13941048c261c09b49b3c814e150dadfdcde7b9762bc065"
+view = "side"
+
+[animals.sheep]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5007374631268436, 0.05714285714285714]
+eye_at = [0.4027910210568137, 0.3680624530967201]
+faces_left = false
+frames = { blink = "sheep/blink.webp", idle = "sheep/idle.webp" }
+native_height = 700
+prompt_id = "sheet-front-v1"
+source_hash = "sha256:27c7032bdca220677dcbf7f3ca6276746b7c2c4cd54b679161977d0d0fd8bc4c"
+view = "front"
+
+[animals.stegosaurus]
+anchor = [0.5, 0.9371428571428572]
+back_at = [0.44952681388012616, 0.05714285714285714]
+eye_at = [0.7843139462445491, 0.3770134062666898]
+faces_left = false
+frames = { blink = "stegosaurus/blink.webp", idle = "stegosaurus/idle.webp", step = "stegosaurus/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5237fa92d17e06dfe854f3db5bf438955cff3a79d8995ca3b65adc96870b32c1"
+view = "side"
+
+[animals.trex]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.59695603156708, 0.06]
+eye_at = [0.6191601282716981, 0.18313585510551453]
+faces_left = false
+frames = { blink = "trex/blink.webp", idle = "trex/idle.webp", step = "trex/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:99dd9946a51359395d9092d7ec06576c19349e7823e1ccd3a6c4d27ed35030e5"
+view = "side"
+
+[animals.triceratops]
+anchor = [0.5, 0.9371428571428572]
+back_at = [0.5958579881656805, 0.05857142857142857]
+eye_at = [0.7323134345037212, 0.447430328863949]
+faces_left = false
+frames = { blink = "triceratops/blink.webp", idle = "triceratops/idle.webp", step = "triceratops/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:2bda18d7117e737d425363d32ee72ce09a17d63123d44d14e4a2f1d362e9fdb0"
+view = "side"
+
+[animals.unicorn]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.593042071197411, 0.12428571428571429]
+eye_at = [0.7304867413403101, 0.35980535455425827]
+faces_left = false
+frames = { blink = "unicorn/blink.webp", idle = "unicorn/idle.webp", step = "unicorn/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:1f995a0d8fa869cc4f9d45f0bb36be2a2bbb49c3da14554e8b711e712778b85d"
+view = "side"
+
+[animals.velociraptor]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5979865771812081, 0.10285714285714286]
+eye_at = [0.7096200279578091, 0.2123896191439164]
+faces_left = false
+frames = { blink = "velociraptor/blink.webp", idle = "velociraptor/idle.webp", step = "velociraptor/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:50c0ac6675ed42ebd1139a3bde59e9ad09bd384d46c85ee5245aa05a4e0d8afd"
+view = "side"
+
+[animals.whale]
+anchor = [0.5, 0.9414414414414415]
+back_at = [0.5985576923076923, 0.07657657657657657]
+eye_at = [0.666342254275548, 0.4128795240159658]
+faces_left = false
+frames = { blink = "whale/blink.webp", idle = "whale/idle.webp" }
+native_height = 666
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:5784ed9ef396dc2301de768dd92a1107f42c95ae15045ed28801bf8751deb301"
+view = "side"
+
+[animals.xrayfish]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.4573317307692308, 0.05714285714285714]
+eye_at = [0.750479182533638, 0.4309919147798631]
+faces_left = false
+frames = { blink = "xrayfish/blink.webp", idle = "xrayfish/idle.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:ea229bb6bd0fa1887f7a3f044ea618832c32745927bb2758e0561b604e3ea447"
+view = "side"
+
+[animals.yak]
+anchor = [0.5, 0.9428571428571428]
+back_at = [0.5685434516523867, 0.10714285714285714]
+eye_at = [0.7617326369800256, 0.3672116257947321]
+faces_left = false
+frames = { blink = "yak/blink.webp", idle = "yak/idle.webp", step = "yak/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:eb8acc5e2e99720e25c5cd3d21a0a6a160e1b986822f4099c33596fa3a23ab98"
+view = "side"
+
+[animals.zebra]
+anchor = [0.5, 0.9414285714285714]
+back_at = [0.5992592592592593, 0.11142857142857143]
+eye_at = [0.7393748447119234, 0.29801699147748195]
+faces_left = false
+frames = { blink = "zebra/blink.webp", idle = "zebra/idle.webp", step = "zebra/step.webp" }
+native_height = 700
+prompt_id = "sheet-side-v1"
+source_hash = "sha256:9e69ab7f5529ff334415b1388f619053cc18805759ff93d2e2a199eec40c82a8"
+view = "side"
+
+[pip]
+anchor = [0.5, 0.9416666666666667]
+eye_at = [0.3471668091574048, 0.25862258953168044]
+frames = { blink = "pip/blink.webp", cheer = "pip/cheer.webp", eyes_white = "pip/eyes_white.webp", idle = "pip/idle.webp" }
+native_height = 480
+prompt_id = "pip-v1"
+source_hash = "sha256:7858f69613d57b765940d9208f4b4303ec9d839c272603d2adb9028805af75fb"

@@ -1,0 +1,109 @@
+"""Pack the whole painted cast again at stage size (about twice the painted kit) into assets/stage.
+
+    python tools/art/stage_pack.py [--masters work/stage2/spliced] [--root src/lilypad/assets/stage]
+
+    add --sheets DIR if the pose sheets are not in work/prod/sheets
+
+Offline. It reads the registered masters the painted kit was packed from, keeps that kit's canvas margins
+(``stage_build``) so its ``eye_at`` fractions still land, and copies its credits rows. Each box below bounds
+the whole canvas, margins included, and no master is upscaled. Rerunning writes the same bytes.
+
+A creature repainted after the masters were saved (``REPAINTED``) is first rebuilt from its pose sheet with
+``stage_build``, in a temporary directory.
+"""
+
+import argparse
+import hashlib
+import tomllib
+from math import ceil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+import pack
+import splice
+import stage_build as sb
+
+REPO = Path(__file__).resolve().parents[2]
+PAINTED = REPO / "src/lilypad/assets/painted"
+WIDTH, HEIGHT = 1040, 700
+HEIGHTS = {"giraffe": 900, "brachiosaurus": 800, "pip": 480}
+PIP_POSES = ("idle", "blink", "cheer", "eyes_white")
+REPAINTED = {"velociraptor"}  # gained its feathers and kitten rider after work/stage2 was built
+
+
+def margin_canvas(images, height, max_width=None, cap=False):
+    """``stage_build``'s margins added at master size, then one scale for the whole canvas."""
+    w, h = images[0].size
+    top = round(h * sb.MARGIN / (1 - 2 * sb.MARGIN))
+    canvas_h = h + 2 * top
+    side = max(top, ceil(sb.SQUASH_SIDE * w))
+    canvas_w = w + 2 * side
+    scale = min(height / canvas_h, (max_width or pack.MAX_WIDTH) / canvas_w)
+    if cap:
+        scale = min(scale, 1.0)
+    size = round(canvas_w * scale), round(canvas_h * scale)
+    frames = []
+    for image in images:
+        canvas = Image.new("RGBA", (canvas_w, canvas_h))
+        canvas.paste(image, (side, top))
+        frames.append(canvas.resize(size, Image.Resampling.LANCZOS))
+    return frames
+
+
+def pack_one(name, painted, masters, root):
+    """Pack one creature with the painted build's registration fallback and its hand-checked eye."""
+    gait = "pip" if name == "pip" else sb.GAIT[name]
+    poses = PIP_POSES if name == "pip" else ("idle", "blink", "step")[:len(painted["frames"])]
+    panels = [masters / name / f"item{i}.png" for i in range(len(poses))]
+    saved = pack.scale_canvas, splice.register
+    pack.scale_canvas, splice.register = margin_canvas, sb._register
+    sb.FALLBACK["offset"] = sb.base_offset if gait in ("walk", "pip") else sb.centroid_offset
+    try:
+        return pack.pack(name, panels, gait=gait, root=root, eye=painted["eye_at"],
+                         height=HEIGHTS.get(name, HEIGHT), max_width=WIDTH)[0]
+    finally:
+        pack.scale_canvas, splice.register = saved
+
+
+def credit_rows(files):
+    """The painted kit's heading and its rows for the same relative paths."""
+    lines = (PAINTED / "CREDITS.md").read_text(encoding="utf-8").splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("| `"))
+    rows = {line.split("`")[1]: line for line in lines[first:] if line.startswith("| `")}
+    head = ["# Stage art credits", "", *lines[first - 2:first]]
+    return "\n".join(head + [rows[file] for file in files]) + "\n"
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--masters", type=Path, default=REPO / "work/stage2/spliced")
+    p.add_argument("--root", type=Path, default=REPO / "src/lilypad/assets/stage")
+    p.add_argument("--sheets", type=Path, default=REPO / "work/prod/sheets")
+    args = p.parse_args(argv)
+    doc = tomllib.loads((PAINTED / "manifest.toml").read_text(encoding="utf-8"))
+    cast = {**doc["animals"], "pip": doc["pip"]}
+    files, total = [], 0
+    for name, painted in cast.items():
+        with TemporaryDirectory() as tmp:
+            masters = args.masters
+            if name in REPAINTED:
+                sheet = args.sheets / f"{name}.png"
+                if "sha256:" + hashlib.sha256(sheet.read_bytes()).hexdigest() != painted["source_hash"]:
+                    raise SystemExit(f"{sheet} is not the sheet the painted {name} was packed from")
+                sb.build_animal(name, sheet, Path(tmp) / "kit", Path(tmp), credits=False)
+                masters = Path(tmp) / "spliced"
+            entry = pack_one(name, painted, masters, args.root)
+        paths = list(entry["frames"].values())
+        files += paths
+        size = sum((args.root / path).stat().st_size for path in paths)
+        total += size
+        with Image.open(args.root / entry["frames"]["idle"]) as image:
+            print(f"{name:14} {image.width}x{image.height}  {size} bytes", flush=True)
+    (args.root / "CREDITS.md").write_bytes(credit_rows(files).encode())
+    print(f"total: {len(cast)} creatures, {len(files)} frames, {total} bytes")
+
+
+if __name__ == "__main__":
+    main()
