@@ -44,7 +44,7 @@ ACTS = ("name", "voice", "count", "thud", "boing")      # what only an answered 
 NOT_A_PRESS = ("chord", "mash_start", "mash_end", "hold_start", "hold_end")
 
 MAX_DAISIES = 8
-MAX_SUBJECTS = 3
+MAX_SUBJECTS = 2
 TOP_MARGIN = 0.02                # of the screen's height
 HELD_BYTES = 150_000_000
 TAP_EVERY = 0.12
