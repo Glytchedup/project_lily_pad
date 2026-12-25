@@ -1,33 +1,146 @@
-"""Keyboard lights for the stage: a steady dim cream.
+"""Keyboard lights for the stage: a steady dim cream, a coral key where she presses.
 
-A stub with its final interface: the glow of a pressed key, the friend's key and the dimming
-at night come from ``follow``, which hears the same cues as the audio engine.
+A pressed key glows and fades, the friend's key stays warm while the friend is up, and the
+board goes amber at dusk and dark at goodnight. Nothing moves across the keys, and apart
+from a key lighting up under a press, every change is a slow one.
 """
 
 from __future__ import annotations
 
-from .base import LightingEngine
-from .keymap import COLS, ROWS
+from .base import LightingEngine, blank_grid
+from .keymap import COLS, KEY_MATRIX, ROWS
 
 CREAM = (70, 60, 44)
+AMBER = (48, 28, 6)
+OFF = (0, 0, 0)
+CORAL = (184, 106, 86)              # #F08A70, calmed
+FRIEND = (132, 96, 54)
+
+PRESS_FADE_SECONDS = 1.2
+FRIEND_FADE_SECONDS = 0.8           # the friend's key warms and cools this slowly
+WAKE_SECONDS = 0.8                  # the board comes up from dark after sleep
+DUSK_SECONDS = 60.0
+GOODNIGHT_SECONDS = 18.0            # as long as the picture takes to go black
+TURN_SECONDS = 1.0                  # into a new day, or the night page
+DIM = 0.5                           # a press after the day is over
+OVER_TINT = 0.25                    # what a press then adds, at least, to the friend's own key
+LONGEST_STEP = 0.05                 # a frame that took longer does not hurry the friend's tint
+
+#: phase: (resting colour, seconds to get there, strength of the friend's tint, seconds to that)
+PHASES = {
+    "day": (CREAM, TURN_SECONDS, 1.0, TURN_SECONDS),
+    "dusk": (AMBER, DUSK_SECONDS, DIM, TURN_SECONDS),
+    "goodnight": (OFF, GOODNIGHT_SECONDS, 0.0, GOODNIGHT_SECONDS),
+    "night": (AMBER, TURN_SECONDS, DIM, TURN_SECONDS),
+}
+
+#: What a full tint and a full press add to the resting colour.
+_FRIEND_LIFT = tuple(f - c for f, c in zip(FRIEND, CREAM))
+_PRESS_LIFT = tuple(p - c for p, c in zip(CORAL, CREAM))
+
+
+def _part(elapsed: float, seconds: float) -> float:
+    return max(0.0, min(1.0, elapsed / seconds))
 
 
 class StageLighting(LightingEngine):
     def __init__(self, backend, fps: int = 30, brightness: float = 0.9) -> None:
         super().__init__(backend, fps=fps, brightness=brightness, mirror_animals=False)
+        self._phase = "day"
+        self._phase_since = float("-inf")
+        self._from = (*CREAM, 1.0)          # resting colour and tint strength at that change
+        self._glows: dict[tuple[int, int], list] = {}       # cell: [pressed at, brightest colour]
+        self._warm: dict[tuple[int, int], float] = {}       # cell: share of the friend's tint
+        self._friend_cell: tuple[int, int] | None = None
+        self._followed_at: float | None = None
+        self._sent = blank_grid()
+        self._waking = False
+        self._woke_at = float("-inf")
 
     def follow(self, cues, engine, now: float) -> None:
         """The cues of this frame, with the stage they came from (``friend_key``, ``phase``)."""
+        phase = engine.phase
+        if phase != self._phase and phase in PHASES:
+            self._from = self._ambient(now)
+            self._phase, self._phase_since = phase, now
+
+        passed = 0.0 if self._followed_at is None else now - self._followed_at
+        self._followed_at = now
+        step = max(0.0, min(LONGEST_STEP, passed)) / FRIEND_FADE_SECONDS
+        self._friend_cell = KEY_MATRIX.get(engine.friend_key)
+        if self._friend_cell is not None:
+            self._warm.setdefault(self._friend_cell, 0.0)
+        for cell, share in list(self._warm.items()):
+            share = min(1.0, share + step) if cell == self._friend_cell else share - step
+            if share > 0.0 or cell == self._friend_cell:
+                self._warm[cell] = share
+            else:
+                del self._warm[cell]
 
     def key_pressed(self, name: str, now: float) -> None:
         """Every raw key-down, modifiers and unmapped keys included."""
+        if (cell := KEY_MATRIX.get(name)) is not None:
+            # The colour is settled at the first frame, once this frame's phase has been heard.
+            self._glows[cell] = [now, None]
 
     def set_mash(self, on: bool) -> None:
         """Never: the page has no strobe."""
 
+    def set_sleep(self, on: bool) -> None:
+        if on == self._sleep:
+            return
+        super().set_sleep(on)
+        if on:
+            self._glows.clear()
+            self._warm.clear()
+            self._sent = blank_grid()
+            self._phase_since = float("-inf")     # a change in the dark is over at once
+        else:
+            self._waking = True
+
+    def _ambient(self, now: float) -> tuple[float, float, float, float]:
+        """Resting red, green, blue and the tint's strength, part way into this phase."""
+        colour, seconds, strength, tint_seconds = PHASES[self._phase]
+        since = now - self._phase_since
+        part, tint_part = _part(since, seconds), _part(since, tint_seconds)
+        *was, was_strength = self._from
+        return (*(a + (b - a) * part for a, b in zip(was, colour)),
+                was_strength + (strength - was_strength) * tint_part)
+
+    def _peak(self, cell: tuple[int, int], full, tinted) -> list[float]:
+        """How bright a key pressed just now gets: never less than it already is."""
+        if self._phase == "day":
+            glow = CORAL
+        else:
+            glow = [max(value + lift * DIM, coral * DIM, warm + lift * OVER_TINT)
+                    for value, lift, coral, warm in zip(full, _PRESS_LIFT, CORAL, tinted)]
+        return [max(pair) for pair in zip(glow, self._sent[cell[0]][cell[1]])]
+
     def render(self, now: float):
         """This frame's 6 x 22 grid."""
-        return [[CREAM] * COLS for _ in range(ROWS)]
+        if self._waking:
+            self._waking, self._woke_at = False, now
+        up = _part(now - self._woke_at, WAKE_SECONDS)
+        *full, strength = self._ambient(now)
+        rest = [value * up for value in full]
+        plain = tuple(round(value) for value in rest)
+        grid = [[plain] * COLS for _ in range(ROWS)]
+
+        self._glows = {cell: glow for cell, glow in self._glows.items()
+                       if now - glow[0] < PRESS_FADE_SECONDS}
+        for cell in self._warm.keys() | self._glows.keys():
+            tint = strength * self._warm.get(cell, 0.0)
+            colour = [value + lift * tint for value, lift in zip(rest, _FRIEND_LIFT)]
+            if (glow := self._glows.get(cell)) is not None:
+                if glow[1] is None:
+                    glow[1] = self._peak(cell, full, colour)
+                left = 1.0 - _part(now - glow[0], PRESS_FADE_SECONDS)
+                # The brighter of the two: a glow and a tint never fade on top of each other.
+                colour = [max(warm, value + (peak - value) * left)
+                          for warm, value, peak in zip(colour, rest, glow[1])]
+            grid[cell[0]][cell[1]] = tuple(round(value) for value in colour)
+        self._sent = grid
+        return grid
 
     def tick(self, now: float) -> None:
         if self._sleep or now - self._last_frame < self.frame_interval:
