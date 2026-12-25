@@ -6,7 +6,7 @@ import pygame
 import pytest
 
 from lilypad import summary
-from lilypad.effects import album, animal_art
+from lilypad.effects import animal_art, playcard
 from lilypad.input.mapper import classify
 from lilypad.stats import PlayStats
 
@@ -101,17 +101,11 @@ def test_quit_flag_already_set_never_draws(screen, drawn_art):
 
 def test_quit_during_setup_abandons_the_build(screen, drawn_art, monkeypatch):
     clock = FakeClock()
-    flag = {"n": 0}
-
-    def poll():
-        flag["n"] += 1
-        return flag["n"] > 3                                 # flips true while portraits build
-
     built = []
-    real = album.portrait
-    monkeypatch.setattr(album, "portrait", lambda *a, **k: built.append(a[0]) or real(*a, **k))
-    call(screen, busy_stats(), clock, poll=poll)
-    assert drawn_art == [] and len(built) <= 3               # it stopped at once, not after 27
+    real = playcard._creature
+    monkeypatch.setattr(playcard, "_creature", lambda *a, **k: built.append(a[0]) or real(*a, **k))
+    call(screen, busy_stats(), clock, poll=lambda: len(built) >= 2)   # quit while the pictures are made
+    assert drawn_art == [] and len(built) == 2               # it stopped at once, not after 30 more
 
 
 def test_each_frame_polls_so_the_input_grab_is_kept_alive(screen, monkeypatch):

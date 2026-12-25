@@ -1,36 +1,102 @@
-"""The picture on the parent's "Today's play" card.
+"""The picture on the parent's "Today\u2019s play" card: the last page of the picture book.
 
-``build_card`` draws the card once, as an opaque ``base`` plus a few transparent
-``layers`` that the exit path (``lilypad.summary``) stages in over the first
-``ENTRANCE_SECONDS``. The static card is *defined* as the base with every layer
-at rest (``CardBuild.final``), so the last frame of the entrance and the card
-that then holds are the same pixels by construction.
+The session is the story. A hero duration reads on into one sentence; below it a single annotated
+"play ribbon" shows every key press along played time (broken where play stopped, tented where a
+party ran, a dimension line under the longest stretch). The animals met most stand beside it, and
+the alphabet closes the page as two shelves: found animals in colour, the rest still in shadow.
+Everything is laid out on a 1920x1080 grid, scaled uniformly and letterboxed.
 
-Everything here is pure drawing: no clock, no randomness, nothing written to
-disk. It runs on the exit path, so ``halt()`` is polled between units of work
-and a build that is told to stop returns ``None`` at once.
+Emphasis grammar, the same everywhere: gold is the one to look at, moonlit blue is context, pink is
+only ever a party.
+
+``build_card`` draws the card once, as an opaque ``base`` plus a few cropped ``layers`` that the
+exit path (``lilypad.summary``) stages in over the first ``ENTRANCE_SECONDS``. The static card is
+*defined* as the base with every layer at rest (``CardBuild.final``), so the last frame of the
+entrance and the card that then holds are the same pixels by construction. Each section is one
+drawing function that works on any target, so ``_render_flat`` can draw the same marks straight
+onto the page to prove the layers cost nothing.
+
+Everything here is pure drawing: no clock, no randomness of its own, nothing written to disk. It
+runs on the exit path, so ``halt()`` is polled between units of work (before every animal picture
+and every section) and a build that is told to stop returns ``None`` at once. A section that fails
+is logged and left out; the rest of the card is still shown.
 """
 
 from __future__ import annotations
 
+import copy
+import logging
 import math
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import pygame
 
-from . import album
+from . import album, animal_art, painted, typeface
+from .animal_specs import SPECS
 from .animals import ANIMAL_LETTERS
+
+log = logging.getLogger(__name__)
 
 DESIGN_W, DESIGN_H = 1920, 1080
 ENTRANCE_SECONDS = 1.2          # every layer is at rest by this time
 
-TEXT = (240, 245, 255)
-MUTED = (150, 170, 205)
-GOLD = (255, 214, 102)
-PANEL = (10, 20, 42, 190)
-PANEL_EDGE = (120, 165, 235, 150)
+# --- ink -------------------------------------------------------------------
+MOON = (232, 232, 214)
+SOFT = (174, 190, 214)          # secondary text
+FAINT = (130, 150, 182)         # letters still to find
+GOLD = (242, 196, 107)
+BLUE = (112, 141, 184)          # context marks
+LOTUS = (219, 112, 147)
+RULE = (84, 108, 142)
+NIGHT = (10, 15, 30)
+DISC = (42, 70, 106)
+SHADOW = (66, 90, 126)          # an animal nobody has met yet
+
+# --- type scale (design px) --------------------------------------------------
+HERO, UNIT, TITLE, HEAD, BODY, LABEL = 188, 84, 44, 34, 32, 26
+
+# --- grid --------------------------------------------------------------------
+LEFT, RIGHT = 150, 1770
+TITLE_Y, HERO_Y, GROUND_Y = 200, 374, 420       # GROUND_Y: sentence, last list row, favourite's feet
+FIGURE = pygame.Rect(958, 156, 262, GROUND_Y - 156)
+LIST_X, ROW = 1262, 55
+RIBBON_HEAD_Y, FLAG_Y = 490, 529                # heading; party flags above their tents
+PLOT_TOP, BASE = 540, 650                       # tent top; foot of the bars
+BAR_MAX = 96
+AXIS_Y, SPAN_Y = 682, 712                       # baselines: time labels; the longest stretch
+SHELF_HEAD_Y, SHELVES = 777, (849, 926)
+SHELF_BOX = (90, 56)                            # every shelf figure fits this box
+WASH, FAINT_WASH = 30, 26                       # alpha of a party's wash; when parties crowd
+
+_HOVER = {"bird", "flyer", "swimmer", "floater"}     # drawn off the ground
+# Where each painted head is, for the round list portraits: centre (fractions of the frame's width and
+# height) and radius (fraction of its height). Picked by looking; an animal without a row uses its eye.
+_FACE = {
+    "alligator": (0.72, 0.33, 0.43), "bear": (0.67, 0.31, 0.27), "brachiosaurus": (0.79, 0.16, 0.13),
+    "cow": (0.50, 0.36, 0.39), "duck": (0.50, 0.34, 0.29), "elephant": (0.59, 0.37, 0.36),
+    "fox": (0.65, 0.29, 0.24), "giraffe": (0.69, 0.16, 0.14), "horse": (0.72, 0.26, 0.21),
+    "iguana": (0.75, 0.28, 0.25), "jellyfish": (0.49, 0.31, 0.32), "koala": (0.56, 0.32, 0.33),
+    "lion": (0.63, 0.31, 0.30), "monkey": (0.66, 0.31, 0.26), "narwhal": (0.67, 0.45, 0.39),
+    "owl": (0.78, 0.63, 0.19), "pig": (0.50, 0.39, 0.46), "pterodactyl": (0.69, 0.48, 0.31),
+    "quail": (0.77, 0.40, 0.28), "rabbit": (0.53, 0.31, 0.27), "sheep": (0.50, 0.35, 0.34),
+    "stegosaurus": (0.82, 0.41, 0.19), "trex": (0.66, 0.23, 0.24), "triceratops": (0.67, 0.35, 0.33),
+    "unicorn": (0.69, 0.27, 0.23), "velociraptor": (0.72, 0.22, 0.17), "whale": (0.72, 0.44, 0.39),
+    "xrayfish": (0.71, 0.48, 0.34), "yak": (0.72, 0.30, 0.26), "zebra": (0.69, 0.28, 0.23),
+}
+_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+          "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+          "nineteen", "twenty")
 
 _NAMES = {"trex": "T. rex", "xrayfish": "X-ray fish"}
+
+#: Set to a list by a layout check to record ``(tag, rect)`` for every mark drawn.
+TRACE: list | None = None
+
+
+class _Halted(Exception):
+    """``halt()`` said stop; caught only by ``build_card``."""
 
 
 @dataclass(frozen=True)
@@ -38,22 +104,22 @@ class Layer:
     """One piece of the card that arrives on its own."""
 
     name: str
-    surface: pygame.Surface     # per-pixel alpha, cropped to its content
+    surface: pygame.Surface     # per-pixel alpha, cropped to its content's bounding box
     pos: tuple[int, int]        # top-left on the card when at rest
     start: float                # seconds after the card first appears
-    duration: float
+    duration: float             # > 0; start + duration <= ENTRANCE_SECONDS
     rise: int = 0               # px it travels upwards while fading in
-    slide: int = 0              # px it travels leftwards while fading in
-    wipe: bool = False          # revealed left to right instead of faded
+    slide: int = 0              # px it travels leftwards (enters from the right) while fading in
+    wipe: bool = False          # True: revealed left to right instead of faded
 
 
 @dataclass(frozen=True)
 class CardBuild:
-    base: pygame.Surface        # opaque, full size
+    base: pygame.Surface        # opaque, full size: the backdrop and its shade, nothing else
     layers: tuple[Layer, ...] = ()      # in draw order
 
     def final(self) -> pygame.Surface:
-        """The static card: the base with every layer at rest."""
+        """The static card: base with every layer at rest."""
         card = self.base.copy()
         for layer in self.layers:
             card.blit(layer.surface, layer.pos)
@@ -77,19 +143,159 @@ def format_duration(seconds: float) -> str:
     return f"{minutes // 60} h {minutes % 60:02d} min"
 
 
-def _fit_font(text: str, max_width: int, size: int) -> pygame.font.Font:
-    while size > 12:
-        font = album._font(size)
-        if font.size(text)[0] <= max_width:
-            return font
-        size -= 4
-    return album._font(12)
+def _count(n: int, one: str, many: str) -> str:
+    word = _WORDS[n] if 0 <= n < len(_WORDS) else str(n)
+    return f"{word} {one if n == 1 else many}"
 
 
-def _gradient(size: tuple[int, int]) -> pygame.Surface:
+class _Page:
+    """The design-grid transform plus the few drawing verbs used here. All coordinates are card
+    pixels; ``on`` retargets the same page to a layer whose top-left sits at ``origin``."""
+
+    def __init__(self, surface: pygame.Surface, root, halt=None) -> None:
+        self.size = w, h = surface.get_size()
+        self.surface, self.root, self._halt = surface, root, halt
+        self.origin = (0, 0)
+        self.s = min(w / DESIGN_W, h / DESIGN_H)
+        self.ox, self.oy = (w - DESIGN_W * self.s) / 2, (h - DESIGN_H * self.s) / 2
+
+    def on(self, surface: pygame.Surface, origin: tuple[int, int]) -> "_Page":
+        page = copy.copy(self)
+        page.surface, page.origin = surface, origin
+        return page
+
+    def rest(self) -> None:
+        if self._halt is not None and self._halt():
+            raise _Halted
+
+    def x(self, v: float) -> int:
+        return round(self.ox + v * self.s)
+
+    def y(self, v: float) -> int:
+        return round(self.oy + v * self.s)
+
+    def n(self, v: float) -> int:
+        return max(1, round(v * self.s))
+
+    def rect(self, x: float, y: float, w: float, h: float) -> pygame.Rect:
+        left, top = self.x(x), self.y(y)
+        return pygame.Rect(left, top, self.x(x + w) - left, self.y(y + h) - top)
+
+    def note(self, tag: str, rect) -> None:
+        if TRACE is not None:
+            TRACE.append((tag, pygame.Rect(rect)))
+
+    def font(self, role: str, size: float) -> pygame.font.Font:
+        return typeface.font(role, self.n(size), self.root)
+
+    def blit(self, tag, image, topleft, area=None):
+        self.surface.blit(image, (topleft[0] - self.origin[0], topleft[1] - self.origin[1]), area)
+        if tag:
+            self.note(tag, (topleft, area.size if area else image.get_size()))
+
+    def fill(self, tag, colour, rect):
+        """An opaque rectangle."""
+        rect = pygame.Rect(rect)
+        self.surface.fill(colour, rect.move(-self.origin[0], -self.origin[1]))
+        if tag:
+            self.note(tag, rect)
+
+    def text(self, tag, face, text, colour, px: int, base: int, align="left"):
+        """Text on a baseline, its ink flush with ``px``. Returns the ink rect."""
+        image = typeface.render(face, text, colour)
+        ink = image.get_bounding_rect()
+        left = px - {"left": ink.left, "right": ink.right, "center": ink.centerx}[align]
+        top = base - face.get_ascent()
+        self.blit(None, image, (left, top))
+        rect = ink.move(left, top)
+        self.note(tag, rect)
+        return rect
+
+    def heading(self, fact: str, context: str, px: int, base: int, room: int) -> int:
+        """A section heading in the storybook face: the fact, then its context running on. The
+        context is dropped if a fallback font would push it out of ``room``. Returns the right edge."""
+        face = self.font("heading", HEAD)
+        right = self.text("heading", face, fact, MOON, px, base).right
+        space = face.size(" ")[0] + self.n(3)
+        if context and right + space + face.size(context)[0] <= px + room:
+            right = self.text("heading", face, context, SOFT, right + space, base).right
+        return right
+
+    def creature(self, name: str, box: tuple[int, int], dim: bool = False) -> pygame.Surface:
+        self.rest()
+        return _creature(name, box, dim=dim, root=self.root)
+
+
+# --------------------------------------------------------------------------
+# Small shapes (built large, smoothed down)
+# --------------------------------------------------------------------------
+
+def _disc(d: int, colour) -> pygame.Surface:
+    big = d * 4
+    image = pygame.Surface((big, big), pygame.SRCALPHA)
+    image.fill((*colour, 0))
+    pygame.draw.circle(image, (*colour, 255), (big // 2, big // 2), big // 2)
+    return pygame.transform.smoothscale(image, (d, d))
+
+
+def _pill(w: int, h: int, colour) -> pygame.Surface:
+    """A bar with a rounded right end and a square left end."""
+    image = pygame.Surface((w, h), pygame.SRCALPHA)
+    cap = _disc(h, colour)
+    if w <= h:
+        image.blit(cap, (w - h, 0))
+        return image
+    image.blit(cap, (w - h, 0))
+    image.fill((*colour, 255), (0, 0, w - h // 2, h))
+    return image
+
+
+def _burst(d: int, colour) -> pygame.Surface:
+    """A small eight-ray firework."""
+    big = d * 4
+    image = pygame.Surface((big, big), pygame.SRCALPHA)
+    image.fill((*colour, 0))
+    c = big / 2
+    for i in range(8):
+        a = math.pi * i / 4
+        near, far = big * 0.17, big * (0.46 if i % 2 == 0 else 0.36)
+        dot = big * 0.055
+        p, q = ((c + math.cos(a) * r, c + math.sin(a) * r) for r in (near, far))
+        nx, ny = -math.sin(a) * dot, math.cos(a) * dot
+        pygame.draw.polygon(image, (*colour, 255), [(p[0] + nx, p[1] + ny), (q[0] + nx, q[1] + ny),
+                                                    (q[0] - nx, q[1] - ny), (p[0] - nx, p[1] - ny)])
+        for point in (p, q):
+            pygame.draw.circle(image, (*colour, 255), point, dot)
+    return pygame.transform.smoothscale(image, (d, d))
+
+
+def _cap(d: int, colour, wash: int = 0) -> pygame.Surface:
+    """The rounded top of a bar. Under a party the wash is worked into the cap itself (each pixel
+    is the exact "cap over wash"), because blending two translucent marks on an empty layer is not
+    the same as blending them on the page."""
+    cap = _disc(d, colour).subsurface((0, 0, d, max(1, d // 2)))
+    if not wash:
+        return cap
+    image = pygame.Surface(cap.get_size(), pygame.SRCALPHA)
+    under = wash / 255
+    for y in range(cap.get_height()):                    # a few dozen pixels, once per colour
+        for x in range(d):
+            over = cap.get_at((x, y)).a / 255
+            rest = under * (1 - over)
+            alpha = over + rest
+            image.set_at((x, y), (*(round((c * over + w * rest) / alpha) for c, w in zip(colour, LOTUS)),
+                                  round(alpha * 255)))
+    return image
+
+
+# --------------------------------------------------------------------------
+# Ground
+# --------------------------------------------------------------------------
+
+def _gradient(size) -> pygame.Surface:
     w, h = size
     surface = pygame.Surface(size)
-    top, bottom = (9, 15, 32), (22, 44, 78)
+    top, bottom = (12, 19, 38), (30, 50, 74)
     for y in range(h):
         k = y / max(1, h - 1)
         pygame.draw.line(surface, tuple(round(a + (b - a) * k) for a, b in zip(top, bottom)),
@@ -97,102 +303,623 @@ def _gradient(size: tuple[int, int]) -> pygame.Surface:
     return surface
 
 
-def _panel(surface: pygame.Surface, rect: pygame.Rect, radius: int) -> None:
-    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
-    pygame.draw.rect(layer, PANEL, layer.get_rect(), border_radius=radius)
-    pygame.draw.rect(layer, PANEL_EDGE, layer.get_rect(), width=2, border_radius=radius)
-    surface.blit(layer, rect.topleft)
+def _shade(page: _Page) -> None:
+    """Deepen the page inside the painted border, feathered so it has no edge. The top is left
+    clear for the moon."""
+    small = pygame.Surface((96, 54), pygame.SRCALPHA)
+    small.fill((*NIGHT, 0))
+    steps = 9
+    for i in range(1, steps + 1):
+        k = i / steps
+        alpha = round(108 * k * k * (3 - 2 * k))
+        small.fill((*NIGHT, alpha), (4 + i // 2, 7 + i * 2, 88 - 2 * (i // 2), 43 - i * 2 - i // 2))
+    w, h = page.n(DESIGN_W), page.n(DESIGN_H)
+    page.surface.blit(pygame.transform.smoothscale(small, (w, h)), (page.x(0), page.y(0)))
 
 
-def _text(surface, text, size, colour, *, center=None, midleft=None, max_width=None):
-    font = _fit_font(text, max_width, size) if max_width else album._font(size)
-    image = font.render(text, True, colour)
-    rect = image.get_rect()
-    if center is not None:
-        rect.center = center
-    elif midleft is not None:
-        rect.midleft = midleft
-    surface.blit(image, rect)
-    return rect
+def _hush(page: _Page, x: int, y: int, w: int, h: int) -> None:
+    """Paint out the sky's bright specks where text will sit. Each pixel is held to just above a
+    blurred copy of the patch, so the stars go and the brushwork stays, with no visible edge."""
+    rect = pygame.Rect(page.x(x), page.y(y), page.n(w), page.n(h)).clip(page.surface.get_rect())
+    if rect.w < 24 or rect.h < 24:
+        return
+    tiny = pygame.transform.smoothscale(page.surface.subsurface(rect), (max(2, w // 60), max(2, h // 60)))
+    ceiling = pygame.transform.smoothscale(tiny, rect.size)
+    ceiling.fill((9, 9, 9), special_flags=pygame.BLEND_RGB_ADD)
+    page.surface.blit(ceiling, rect, special_flags=pygame.BLEND_RGB_MIN)
 
 
-def build_card(size: tuple[int, int], stats, root=None, halt=None) -> CardBuild | None:
-    """Draw the whole card once. ``halt()`` is polled between portraits; if it
-    reports True the build is abandoned and ``None`` is returned."""
-    w, h = size
-    s = min(w / DESIGN_W, h / DESIGN_H)
-    ox, oy = (w - DESIGN_W * s) / 2, (h - DESIGN_H * s) / 2
+def _lift_star(card: pygame.Surface, at: tuple[int, int], up: int) -> None:
+    """Paint one border star out with the sky ``up`` px above it. Positions are the painting's own,
+    so this holds at any window shape."""
+    kx, ky = card.get_width() / DESIGN_W, card.get_height() / DESIGN_H
+    r = 24
+    patch = pygame.Rect(round((at[0] - r) * kx), round((at[1] - r) * ky), max(1, round(2 * r * kx)),
+                        max(1, round(2 * r * ky)))
+    sky = pygame.Surface(patch.size, pygame.SRCALPHA)
+    sky.blit(card, (0, 0), patch.move(0, -round(up * ky)))
+    mask = pygame.Surface((48, 48), pygame.SRCALPHA)
+    mask.fill((255, 255, 255, 0))
+    pygame.draw.circle(mask, (255, 255, 255, 255), (24, 24), 19)
+    mask = pygame.transform.smoothscale(pygame.transform.gaussian_blur(mask, 2), patch.size)
+    sky.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    card.blit(sky, patch)
 
-    def X(v):
-        return round(ox + v * s)
 
-    def Y(v):
-        return round(oy + v * s)
+# --------------------------------------------------------------------------
+# Animals
+# --------------------------------------------------------------------------
 
-    def S(v):
-        return max(1, round(v * s))
+def _painted(name: str) -> bool:
+    return animal_art.resolved_mode(name) == "painted"
 
-    backdrop = album.load_backdrop(album.album_assets(root).get("card"), size)
-    card = backdrop.copy() if backdrop is not None else _gradient(size)
-    if card.get_bitsize() < 24:
-        card = card.convert()
 
-    _text(card, "Today's play", S(110), TEXT, center=(X(960), Y(88)))
+def _creature(name: str, box: tuple[int, int], *, dim: bool = False, root=None) -> pygame.Surface:
+    """The one place an animal picture is made: the whole figure, trimmed to its ink and scaled
+    into ``box``; with ``dim``, its silhouette. (Animal art always comes from the app's own kit,
+    whatever ``root`` the page's backdrop and fonts use.)"""
+    try:
+        if _painted(name):
+            art = painted.native_frame(name)     # held by the app; read here, never drawn on
+        else:
+            art = animal_art.animal_sprite(name, 256)
+    except Exception as exc:                 # one bad frame costs that picture only
+        log.warning("No figure for %s: %s", name, exc)
+        art = album.portrait(name, max(8, min(box)))
+    ink = art.get_bounding_rect()
+    if not ink.w or not ink.h:
+        return pygame.Surface((1, 1), pygame.SRCALPHA)
+    trimmed = pygame.Surface(ink.size, pygame.SRCALPHA)
+    trimmed.blit(art, (0, 0), ink)
+    k = min(box[0] / ink.w, box[1] / ink.h)
+    figure = pygame.transform.smoothscale(trimmed, (max(1, round(ink.w * k)), max(1, round(ink.h * k))))
+    if dim:
+        figure.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MULT)
+        figure.fill((*SHADOW, 0), special_flags=pygame.BLEND_RGBA_ADD)
+    return figure
 
-    letters = frozenset(stats.letters_found)
-    favourite = stats.favourite
 
-    # --- three stat tiles --------------------------------------------------
-    tiles = (
-        (format_duration(stats.time_played), "Time played"),
-        (str(stats.parties), "Parties earned" if stats.parties != 1 else "Party earned"),
-        (format_duration(stats.longest_streak), "Longest streak"),
-    )
-    tile_w, tile_h, tile_gap = 310, 250, 30
-    for i, (value, label) in enumerate(tiles):
-        rect = pygame.Rect(X(128 + i * (tile_w + tile_gap)), Y(200), S(tile_w), S(tile_h))
-        _panel(card, rect, S(28))
-        _text(card, value, S(92), GOLD, center=(rect.centerx, rect.y + S(110)),
-              max_width=S(tile_w - 40))
-        _text(card, label, S(40), MUTED, center=(rect.centerx, rect.y + S(196)),
-              max_width=S(tile_w - 40))
+def _head_plan(name: str, d: int) -> tuple[tuple[int, int], pygame.Rect]:
+    """How to get a ``d`` px head square out of ``_creature``: the box to ask for and the square
+    within (or overhanging) the figure that comes back."""
+    try:
+        if _painted(name):
+            frame = painted.native_frame(name)
+            w, h = frame.get_size()
+            cx, cy, radius = _FACE.get(name, (*painted.eye_at(name), album.HEAD_FRACTION / 2))
+            side = 2 * radius * h / 0.94                     # a little air round the head
+            left, top = cx * w - side / 2, cy * h - side / 2
+        else:                                # side-on art faces right: take the front
+            frame = animal_art.animal_sprite(name, 256)
+            w, h = frame.get_size()
+            side = min(w, h)
+            left, top = max(0, w - h), 0
+        ink = frame.get_bounding_rect()
+        k = d / side
+        box = max(1, round(ink.w * k)), max(1, round(ink.h * k))
+        return box, pygame.Rect(round((left - ink.x) * k), round((top - ink.y) * k), d, d)
+    except Exception as exc:
+        log.warning("No head crop for %s: %s", name, exc)
+        return (d, d), pygame.Rect(0, 0, d, d)
 
-    # --- favourite animal --------------------------------------------------
-    fav_rect = pygame.Rect(X(1170), Y(200), S(622), S(tile_h))
-    _panel(card, fav_rect, S(28))
-    _text(card, "Favourite animal", S(40), MUTED, center=(fav_rect.centerx, fav_rect.y + S(40)))
-    if favourite is not None and not (halt and halt()):
-        art = album.portrait(favourite, S(160))
-        card.blit(art, (fav_rect.x + S(36), fav_rect.y + S(68)))
-        times = stats.animal_counts.get(favourite, 0)
-        _text(card, animal_title(favourite), S(66), TEXT,
-              midleft=(fav_rect.x + S(36 + 160 + 28), fav_rect.y + S(128)),
-              max_width=S(622 - 36 - 160 - 28 - 24))
-        _text(card, f"{times} time{'s' if times != 1 else ''}", S(40), MUTED,
-              midleft=(fav_rect.x + S(36 + 160 + 28), fav_rect.y + S(188)))
+
+def _drop_islands(art: pygame.Surface, mask: pygame.Surface) -> None:
+    """Erase what the round crop cut loose from the head (a tail tip, a wing feather)."""
+    seen = art.copy()
+    seen.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    stray = pygame.mask.from_surface(seen, 40)
+    if not stray.count():
+        return
+    head = stray.connected_component()
+    stray.erase(head, (0, 0))
+    if stray.count():
+        grown = stray.convolve(pygame.mask.Mask((3, 3), fill=True))     # take their soft edges too
+        grown.erase(head, (1, 1))
+        grown.to_surface(art, setcolor=(0, 0, 0, 0), unsetcolor=None, dest=(-1, -1))
+
+
+def _medallion(page: _Page, name: str, d: int, mask: pygame.Surface) -> pygame.Surface:
+    """A borderless round portrait."""
+    box, head = _head_plan(name, d)
+    art = pygame.Surface((d, d), pygame.SRCALPHA)
+    art.blit(page.creature(name, box), (-head.x, -head.y))
+    _drop_islands(art, mask)
+    image = pygame.Surface((d, d), pygame.SRCALPHA)
+    image.fill((*DISC, 255))
+    image.blit(art, (0, 0))
+    image.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    return image
+
+
+def _hovers(name: str) -> bool:
+    spec = SPECS.get(name)
+    return spec is not None and spec.build in _HOVER
+
+
+# --------------------------------------------------------------------------
+# Title, time and sentence
+# --------------------------------------------------------------------------
+
+def _title(page: _Page) -> None:
+    page.text("title", page.font("heading", TITLE), "Today\u2019s play", MOON, page.x(LEFT), page.y(TITLE_Y))
+
+
+def _hero(page: _Page, value: str, sentence: str) -> None:
+    """Big figures, small units, one baseline; then the sentence they begin."""
+    _title(page)
+    tokens = re.findall(r"[<\d]+|[^\s\d<]+", value)
+    room, k = page.n(FIGURE.x - LEFT - 40), 1.0
+    while True:                              # only a day-long session needs to shrink
+        big, unit = page.font("display", HERO * k), page.font("display", UNIT * k)
+        width = sum((unit if t[0].isalpha() else big).size(t)[0] + page.n(20) for t in tokens)
+        if width <= room or k < 0.6:
+            break
+        k -= 0.05
+    px, base = page.x(LEFT), page.y(HERO_Y)
+    for i, token in enumerate(tokens):
+        digits = not token[0].isalpha()
+        if i:
+            px += page.n(34 if digits else 20)
+        px = page.text("hero", big if digits else unit, token, MOON, px, base).right
+    face = typeface.fit("text", sentence, room, page.n(BODY), floor=8, root=page.root)
+    page.text("sentence", face, sentence, SOFT, page.x(LEFT), page.y(GROUND_Y))
+
+
+# --------------------------------------------------------------------------
+# The favourite and the ranked list
+# --------------------------------------------------------------------------
+
+def _favourites(page: _Page, counts: dict) -> None:
+    """The animals met most, on one baseline, with the first one standing beside them. The list
+    hangs from its last row, which shares the ground line with the favourite's feet."""
+    ranked = sorted(counts.items(), key=lambda item: -item[1])[:4]     # stable: first seen wins ties
+    if not ranked:
+        return
+    first = GROUND_Y - ROW * (len(ranked) - 1)
+    page.heading("Met most often", f"of {len(counts)} animals" if len(counts) > 4 else "",
+                 page.x(LIST_X), page.y(first - ROW), page.x(RIGHT) - page.x(LIST_X))
+    regular, strong = page.font("text", LABEL), page.font("strong", LABEL)
+    d, h, gap = page.n(48), page.n(12), page.n(14)
+    names_x = page.x(LIST_X + 64)
+    widest = max(page.n(96), *(strong.size(animal_title(name))[0] for name, _ in ranked))
+    widest = min(widest, page.n(220))
+    bars_x = names_x + widest + page.n(20)
+    peak = ranked[0][1]
+    room = page.x(RIGHT) - bars_x - strong.size(f"{peak:,}")[0] - gap
+    mask = _disc(d, (255, 255, 255))
+    for i, (name, times) in enumerate(ranked):
+        top = i == 0                           # gold is the one standing, even in a tie
+        ink = MOON if top else SOFT
+        base = page.y(first + i * ROW)
+        middle = base - page.n(9)
+        page.blit("medallion", _medallion(page, name, d, mask), (page.x(LIST_X), middle - d // 2))
+        face = typeface.fit("strong" if top else "text", animal_title(name), widest, page.n(LABEL),
+                            floor=8, root=page.root)
+        page.text("name", face, animal_title(name), ink, names_x, base)
+        bar = _pill(max(h, round(room * times / peak)), h, GOLD if top else BLUE)
+        page.blit("bar", bar, (bars_x, middle - h // 2))
+        page.text("count", strong if top else regular, f"{times:,}", ink,
+                  bars_x + bar.get_width() + gap, base)
+    _stand(page, ranked[0][0])
+
+
+def _stand(page: _Page, name: str) -> None:
+    """The favourite on its ground line; flyers and swimmers hover over a smaller, fainter shadow."""
+    hover = _hovers(name)
+    lift = page.n(26) if hover else 0
+    # flyers and swimmers are all wing and body, so they get a smaller box to weigh the same
+    box = (page.n(230), page.n(208)) if hover else (page.n(FIGURE.w), page.n(FIGURE.h))
+    art = page.creature(name, box)
+    cx, ground = page.x(FIGURE.centerx), page.y(GROUND_Y)
+    page.fill("footline", RULE, (page.x(FIGURE.x - 14), ground, page.n(FIGURE.w + 28), page.n(2)))
+    left, wide = cx - art.get_width() // 2, art.get_width()
+    if hover:                                  # below it, small and faint, lying on the ground
+        mid, w, h, dark, drop = cx, round(wide * 0.5), page.n(22), 130, page.n(1)
+    else:                                      # under the feet, wherever they are in the figure
+        sole = max(1, art.get_height() // 10)
+        feet = art.subsurface((0, art.get_height() - sole, wide, sole)).get_bounding_rect(min_alpha=128)
+        mid, w = left + feet.centerx, feet.w + page.n(56)
+        h, dark, drop = page.n(22), 205, page.n(2)
+    small = pygame.Surface((64, 24), pygame.SRCALPHA)
+    small.fill((*NIGHT, 0))
+    pygame.draw.ellipse(small, (*NIGHT, dark), (7, 6, 50, 12))
+    small = pygame.transform.gaussian_blur(small, 3)
+    w, h = max(8, w), max(4, h)
+    page.blit("shadow", pygame.transform.smoothscale(small, (w, h)), (mid - w // 2, ground + drop - h // 2))
+    page.blit("figure", art, (left, ground + (0 if hover else page.n(3)) - lift - art.get_height()))
+
+
+# --------------------------------------------------------------------------
+# The play ribbon
+# --------------------------------------------------------------------------
+
+class _Ribbon:
+    """Where everything on the ribbon goes. Breaks, parties and the longest stretch are snapped to
+    whole bins, so marks that share a moment share an edge."""
+
+    def __init__(self, page: _Page, stats) -> None:
+        self.total, self.presses, self.parties = stats.time_played, stats.presses, stats.parties
+        self.streak = stats.longest_streak
+        cuts = stats.timeline(1).breaks
+        full = page.x(RIGHT) - page.x(LEFT)
+        self.x0 = page.x(LEFT)
+        gap = min(page.n(18), full // (5 * max(1, len(cuts))))
+        slices = max(8, round(self.total / 5.0))
+        bins = max(8, min(slices, (full - gap * len(cuts)) // page.n(12)))
+        self.line = line = stats.timeline(bins)
+        snapped = {min(bins - 1, max(1, round(b * bins))): b for b in cuts}   # column edge: true break
+        self.edges = edges = sorted(snapped)
+        self.bins = bins
+        self.values = self._columns(stats, edges, [snapped[e] for e in edges])
+        self.peak = max(self.values)
+        # a short session keeps its bars together instead of stretching across the page
+        width = min(full, bins * page.n(40) + gap * len(edges))
+        self.x1 = self.x0 + width
+        self.bins, self.gap = bins, gap
+        self.pitch = (width - gap * len(edges)) / bins
+        self.thick = max(1, min(page.n(8), round(self.pitch * 0.66), int(self.pitch) - 1))
+        self.base, self.top = page.y(BASE), page.y(PLOT_TOP)
+        self.runs = [(self.at(a, True), self.at(b)) for a, b in zip([0, *edges], [*edges, bins])]
+        self.first, self.last = self._snap(line.longest) if line.longest else (0, 0)
+
+        self.tents: list[tuple[int, int]] = []           # hung from the party's end, often a break
+        for start, end in sorted(line.parties, key=lambda p: p[1]):
+            b = self._snap((start, end))[1]
+            a, b = self.at(max(0, b - max(1, round((end - start) * bins))), True), self.at(b)
+            if self.tents and a < self.tents[-1][1]:
+                self.tents[-1] = (min(a, self.tents[-1][0]), b)
+            else:
+                self.tents.append((a, b))
+        # Each party is named on the ribbon if every name fits its own tent; otherwise the marks
+        # carry the burst alone and the heading gives the total.
+        self.icon = page.n(26)
+        self.flag = self.icon + page.n(8) + page.font("text", LABEL).size("Party")[0]
+        self.named = self.parties == len(self.tents) and all(b - a >= self.flag for a, b in self.tents)
+
+    def _columns(self, stats, edges: list[int], cuts: list[float]) -> list[float]:
+        """Presses per column. Each sitting is resampled over its own columns, so no column mixes
+        the presses before a break with those after it."""
+        bins, fine = self.bins, self.bins * 32
+        dense = stats.timeline(fine).presses
+        out: list[float] = []
+        for first, last, start, end in zip([0, *edges], [*edges, bins], [0.0, *cuts], [*cuts, 1.0]):
+            column = [0.0] * (last - first)
+            lo, hi = start * fine, end * fine
+            for j in range(int(lo), min(fine, math.ceil(hi))):
+                a, b = max(lo, j), min(hi, j + 1)
+                if b > a:
+                    i = min(len(column) - 1, int(((a + b) / 2 - lo) / (hi - lo) * len(column)))
+                    column[i] += dense[j] * (b - a)
+            out += column
+        return out
+
+    def at(self, slot: float, opening: bool = False) -> int:
+        """Card x of a position counted in bins. On a gap, ``opening`` picks its far side."""
+        before = sum(1 for e in self.edges if e < slot or (opening and e == slot))
+        return round(self.x0 + slot * self.pitch + before * self.gap)
+
+    def _snap(self, ends) -> tuple[int, int]:
+        """A (start, end) mark in whole bins, never empty, and never pushed past its own end."""
+        b = max(1, round(ends[1] * self.bins))
+        return min(b - 1, round(ends[0] * self.bins)), b
+
+
+def _presses(n: int) -> str:
+    return f"{n:,} key press{'es' if n != 1 else ''}"
+
+
+def _axis(page: _Page, r: _Ribbon) -> None:
+    """The ribbon's heading, its ground (broken where play stopped) and the time under it."""
+    room = page.x(RIGHT) - r.x0
+    head = page.y(RIBBON_HEAD_Y)
+    if r.edges:
+        right = page.heading(_presses(r.presses) + ",", "with a gap wherever play stopped", r.x0, head, room)
     else:
-        _text(card, "Not met yet", S(56), MUTED, center=(fav_rect.centerx, fav_rect.y + S(150)))
+        right = page.heading(_presses(r.presses), "", r.x0, head, room)
+    if r.parties and not r.named:              # the total belongs to the heading, not to a mark
+        px = right + page.n(44)
+        page.blit("burst", _burst(r.icon, LOTUS), (px, head - page.n(24)))
+        page.text("heading", page.font("heading", HEAD), f"{r.parties:,} part{'y' if r.parties == 1 else 'ies'}",
+                  MOON, px + r.icon + page.n(10), head)
 
-    # --- A-Z grid ----------------------------------------------------------
+    thin, ground = page.n(2), r.base + page.n(3)
+    for a, b in r.runs:
+        page.fill("ground", RULE, (a, ground, b - a, thin))
+    for (_, a), (b, _) in zip(r.runs, r.runs[1:]):
+        page.note("gap", (a, r.top, b - a, page.y(AXIS_Y) - r.top))
+
+    label, base = page.font("text", LABEL), page.y(AXIS_Y)
+
+    # short enough to stop above the labels, even where small text stands at its size floor
+    reach = max(1, min(page.n(9), base - label.render("1", True, SOFT).get_bounding_rect().h - ground - 1))
+
+    def tick(px: int, run: tuple[int, int]) -> None:
+        page.fill("tick mark", RULE, (max(run[0], min(px, run[1] - thin)), ground, thin, reach))
+
+    taken = page.text("tick", label, "Start", SOFT, r.x0, base).right
+    tick(r.x0, r.runs[0])
+    limit = r.x1
+    tick(r.x1, r.runs[-1])
+    # "End", not the total: the total is floored, so it would read as a wrong place on the axis
+    if label.size("End")[0] <= r.runs[-1][1] - r.runs[-1][0]:    # never written across a gap
+        limit = page.text("tick", label, "End", SOFT, r.x1, base, "right").left - page.n(56)
+    step = next((m for m in (1, 2, 5, 10, 15, 20, 30, 60, 120, 240, 480, 1440)
+                 if r.total / 60 / m <= 7), 0)
+    k = 1
+    while step and k * step * 60 < r.total:
+        minutes = k * step
+        k += 1
+        text = f"{minutes // 60} h" if minutes % 60 == 0 else format_duration(minutes * 60)
+        px = r.at(minutes * 60 / r.total * r.bins)
+        a, b = next(((a, b) for a, b in r.runs if a <= px <= b), (0, 0))
+        wide = label.size(text)[0]
+        left = max(a, min(b - wide, px - wide // 2))     # beside a gap, it keeps to its own side
+        if left + wide <= b and left >= taken + page.n(24) and left + wide <= limit:
+            taken = page.text("tick", label, text, SOFT, left, base).right
+            tick(px - thin // 2, (a, b))
+
+
+def _bars(page: _Page, r: _Ribbon) -> None:
+    """Every key press along played time, under the tents where the music played."""
+    radius = max(1, r.thick // 2)
+    shade = WASH if r.named else FAINT_WASH
+    caps = {(c, w): _cap(r.thick, c, w) for c in (GOLD, BLUE) for w in (0, shade)}
+    peak, columns, index = r.peak, [], 0
+    for i, value in enumerate(r.values):
+        while index < len(r.edges) and r.edges[index] <= i:
+            index += 1
+        if value < 0.15 or peak <= 0:          # a sliver left by resampling, not a press
+            continue
+        height = max(page.n(3), round(page.n(BAR_MAX) * value / peak))
+        px = round(r.x0 + i * r.pitch + index * r.gap + (r.pitch - r.thick) / 2)
+        longest = r.edges and r.first <= i < r.last      # one sitting has no "longest" to mark
+        columns.append((px, height, GOLD if longest else BLUE))
+
+    top = r.top + page.n(6)
+    for a, b in r.tents:
+        def wash(x: int, w: int, foot: int) -> None:
+            if w > 0 and foot > top:
+                strip = pygame.Surface((w, foot - top), pygame.SRCALPHA)
+                strip.fill((*LOTUS, shade))
+                page.blit(None, strip, (x, top))
+
+        page.fill("tent", LOTUS, (a, r.top, b - a, page.n(6)))
+        left = a
+        for px, height, _ in columns:          # the wash goes round the bars, never under them
+            if a <= px < b:
+                wash(left, px - left, r.base)
+                wash(px, r.thick, r.base - height)
+                left = px + r.thick
+        wash(left, b - left, r.base)
+
+    for px, height, colour in columns:
+        washed = shade if any(a <= px < b for a, b in r.tents) else 0
+        page.blit(None, caps[colour, washed], (px, r.base - height),
+                  pygame.Rect(0, 0, r.thick, min(radius, height)))
+        if height > radius:
+            page.fill(None, colour, (px, r.base - height + radius, r.thick, height - radius))
+
+
+def _callouts(page: _Page, r: _Ribbon) -> None:
+    """What the marks mean, written onto them: the parties and the longest stretch."""
+    label, strong = page.font("text", LABEL), page.font("strong", LABEL)
+    edge, row = page.x(RIGHT), page.y(FLAG_Y)
+    if r.named:
+        burst = _burst(r.icon, LOTUS)
+        for a, b in r.tents:
+            px = (a + b - r.flag) // 2
+            page.blit("burst", burst, (px, row - page.n(22)))
+            page.text("party", label, "Party", MOON, px + r.icon + page.n(8), row)
+    elif r.tents:
+        spots = [(a + b - r.icon) // 2 for a, b in r.tents]
+        if all(q - p >= r.icon * 1.5 for p, q in zip(spots, spots[1:])):
+            burst = _burst(r.icon, LOTUS)
+            for px in spots:                     # sitting right on its tent's cap
+                page.blit("burst", burst, (min(px, edge - r.icon), r.top - r.icon))
+
+    if r.edges and r.line.longest:             # a dimension line: the rule breaks round its label
+        a, b = r.at(r.first, True), r.at(r.last)
+        thin, up, base = page.n(2), page.n(10), page.y(SPAN_Y)
+        y = base - page.n(9)
+        words, value = "Longest stretch ", format_duration(r.streak)
+        lead = label.size(words)[0]
+        width, air = lead + strong.size(value)[0], page.n(14)
+        if b - a >= width + 2 * (air + page.n(20)):
+            px = (a + b - width) // 2
+            page.fill("span", GOLD, (a, y, px - air - a, thin))
+            page.fill("span", GOLD, (px + width + air, y, b - px - width - air, thin))
+        else:
+            after = b + air + width <= edge
+            px = b + air if after else a - air - width
+            page.fill("span", GOLD, (a, y, b - a, thin))
+            lead_in = (b, air - page.n(6)) if after else (px + width + page.n(6), air - page.n(6))
+            page.fill("span", GOLD, (lead_in[0], y, lead_in[1], thin))     # ties the words to the rule
+        page.fill("span", GOLD, (a, y - up, thin, up))
+        page.fill("span", GOLD, (b - thin, y - up, thin, up))
+        page.text("longest", label, words, SOFT, px, base)
+        page.text("longest", strong, value, MOON, px + lead, base)
+
+
+def _hello(page: _Page, presses: int) -> None:
+    """A lone moment has no length to draw: one mark at the start of a short, still line."""
+    page.heading(_presses(presses), "and then all was still", page.x(LEFT), page.y(RIBBON_HEAD_Y),
+                 page.x(RIGHT) - page.x(LEFT))
+    x0, base, thick, tall = page.x(LEFT), page.y(BASE), page.n(8), page.n(BAR_MAX)
+    page.fill("ground", RULE, (x0, base + page.n(3), page.n(320), page.n(2)))
+    page.blit(None, _cap(thick, BLUE), (x0, base - tall))
+    page.fill("press", BLUE, (x0, base - tall + max(1, thick // 2), thick, tall - max(1, thick // 2)))
+
+
+# --------------------------------------------------------------------------
+# The alphabet
+# --------------------------------------------------------------------------
+
+def _alphabet(page: _Page, letters: frozenset, favourite) -> None:
+    """Two shelves of thirteen. Each cell is a letter and its animal; cells are set like words in
+    a justified line, so long animals get their length and the space between cells stays even."""
     found = sum(1 for letter in ANIMAL_LETTERS if letter in letters)
-    _text(card, f"Letters found: {found} of 26", S(54), TEXT, center=(X(960), Y(548)))
-    cols, cell_w, cell_h, edge = 13, 128, 184, 108
-    x0 = 960 - cols * cell_w / 2
-    for index, (letter, animal) in enumerate(ANIMAL_LETTERS.items()):
-        if halt and halt():
+    page.heading("All 26 letters found" if found == 26 else f"{found} of 26 letters found", "",
+                 page.x(LEFT), page.y(SHELF_HEAD_Y), page.x(RIGHT) - page.x(LEFT))
+    x0, x1 = page.x(LEFT), page.x(RIGHT)
+    face, inner = page.font("heading", HEAD), page.n(8)
+    box = page.n(SHELF_BOX[0]), page.n(SHELF_BOX[1])
+    cast = list(ANIMAL_LETTERS.items())
+    for row, y in enumerate(SHELVES):
+        shelf = page.y(y)
+        page.fill("shelf", RULE, (x0, shelf, x1 - x0, page.n(2)))
+        names = cast[row * 13:row * 13 + 13]
+        figures = [page.creature(animal, box, dim=letter not in letters) for letter, animal in names]
+        inks = [face.render(letter, True, MOON).get_bounding_rect().w for letter, _ in names]
+        # Painted figures always fit. The older drawn cast is longer: ease it down to keep the spaces.
+        room = x1 - x0 - sum(inks) - 13 * inner - 12 * page.n(20)
+        k = room / sum(art.get_width() for art in figures)
+        if k < 1:
+            figures = [pygame.transform.smoothscale(art, (max(1, int(art.get_width() * k)),
+                                                          max(1, int(art.get_height() * k)))) for art in figures]
+        cells = [(letter, animal, art, wide, wide + inner + art.get_width())
+                 for (letter, animal), art, wide in zip(names, figures, inks)]
+        space = (x1 - x0 - sum(cell[4] for cell in cells)) / 12
+        left = float(x0)
+        for letter, animal, art, wide, width in cells:
+            px = round(left)
+            lit = letter in letters
+            page.text("letter", face, letter, MOON if lit else FAINT, px, shelf - page.n(11))
+            page.blit("found" if lit else "missing", art, (px + wide + inner, shelf - art.get_height()))
+            if lit and animal == favourite:
+                bar = _pill(width, page.n(5), GOLD)
+                page.blit("underline", bar, (px, shelf + page.n(1)))
+            left += width + space
+
+
+def _waiting(page: _Page, row: int) -> None:
+    """Nobody has played: half the cast stands in shadow over its letters."""
+    face = page.font("heading", HEAD)
+    step, foot = (RIGHT - LEFT) / 13, 650 + row * 200
+    box = page.n(100), page.n(92)
+    for i, (letter, animal) in enumerate(list(ANIMAL_LETTERS.items())[row * 13:row * 13 + 13]):
+        cx = page.x(LEFT + step * (i + 0.5))
+        art = page.creature(animal, box, dim=True)
+        page.blit("missing", art, (cx - art.get_width() // 2, page.y(foot) - art.get_height()))
+        page.text("letter", face, letter, SOFT, cx, page.y(foot + 46), "center")
+
+
+def _nothing(page: _Page) -> None:
+    _title(page)
+    page.text("hero", page.font("display", 122), "No play yet", MOON, page.x(LEFT), page.y(346))
+    page.text("sentence", page.font("text", BODY), "The pond is quiet, and all 26 letters are still to find.",
+              SOFT, page.x(LEFT), page.y(436))
+
+
+# --------------------------------------------------------------------------
+# Assembly
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class _Section:
+    name: str
+    area: tuple[int, int, int, int]            # design units, with room to spare round the marks
+    draw: Callable[[_Page], None]
+    start: float
+    duration: float
+    rise: int = 0                              # design units
+    slide: int = 0
+    wipe: bool = False
+
+
+def _is_empty(stats) -> bool:
+    return (stats.time_played <= 0 and not stats.presses and not stats.letters_found
+            and not stats.animal_counts)
+
+
+def _base(size, stats, root, halt) -> _Page:
+    """The backdrop, deepened, with the painted stars hushed where words will sit."""
+    backdrop = album.load_backdrop(album.album_assets(root).get("card"), size)
+    card = backdrop if backdrop is not None else _gradient(size)
+    if card.get_bitsize() < 24:
+        card = card.convert(24)
+    page = _Page(card, root, halt)
+    page.rest()
+    if backdrop is not None:
+        _shade(page)
+        page.rest()
+        _hush(page, 128, 160, 346, 290)
+        _hush(page, 440, 268, 500, 170)
+        if not _is_empty(stats):
+            _hush(page, 940, 132, 840, 310)
+            _lift_star(card, (118, 921), 50)   # it would read as a bullet beside the N
+            _lift_star(card, (1479, 294), 40)  # its hushed ghost rings the end of a list bar
+    return page
+
+
+def _sections(page: _Page, stats) -> list[_Section]:
+    if _is_empty(stats):
+        return [_Section("story", (140, 140, 900, 330), _nothing, 0.0, 0.5, rise=16),
+                _Section("cast A-M", (140, 540, 1640, 180), lambda p: _waiting(p, 0), 0.3, 0.5, rise=16),
+                _Section("cast N-Z", (140, 740, 1640, 180), lambda p: _waiting(p, 1), 0.5, 0.5, rise=16)]
+    total, presses, counts = stats.time_played, stats.presses, stats.animal_counts
+    letters, favourite = frozenset(stats.letters_found), stats.favourite
+    if total > 0:
+        sentence = f"of play in {_count(len(stats.timeline(1).breaks) + 1, 'sitting', 'sittings')}"
+        if stats.parties:
+            sentence += f", with {_count(stats.parties, 'party', 'parties')} earned"
+    else:
+        sentence = "of play, a quick hello"
+    out = [_Section("story", (140, 140, 810, 310), lambda p: _hero(p, format_duration(total), sentence),
+                    0.0, 0.45, rise=16),
+           _Section("favourite", (930, 140, 850, 310), lambda p: _favourites(p, counts), 0.15, 0.45, slide=24)]
+    if total > 0:
+        ribbon = _Ribbon(page, stats)
+        out += [_Section("axis", (140, 452, 1640, 244), lambda p: _axis(p, ribbon), 0.3, 0.35, rise=12),
+                _Section("bars", (140, 530, 1640, 120), lambda p: _bars(p, ribbon), 0.45, 0.5, wipe=True),
+                _Section("callouts", (140, 496, 1640, 232), lambda p: _callouts(p, ribbon), 0.7, 0.3)]
+    else:
+        out.append(_Section("hello", (140, 452, 1640, 244), lambda p: _hello(p, presses), 0.3, 0.35, rise=12))
+    out.append(_Section("alphabet", (140, 730, 1640, 210), lambda p: _alphabet(p, letters, favourite),
+                        0.78, 0.4, rise=16))
+    return out
+
+
+def build_card(size, stats, root=None, halt=None) -> CardBuild | None:
+    """Build the base and its layers; ``None`` as soon as ``halt()`` reports True.
+
+    ``root`` is the asset root for the backdrop and the fonts; animal pictures always come from the
+    art the app has configured. One section that cannot be drawn is logged and left out."""
+    try:
+        if halt is not None and halt():
             return None
-        col, row = index % cols, index // cols
-        cx = x0 + col * cell_w + cell_w / 2
-        top = 604 + row * (cell_h + 16)
-        lit = letter in letters
-        art = (album.portrait if lit else album.dim_portrait)(animal, S(edge))
-        card.blit(art, (round(X(cx) - art.get_width() / 2), Y(top)))
-        _text(card, letter, S(40), GOLD if lit else (95, 108, 135),
-              center=(X(cx), Y(top + edge + 26)))
-    return CardBuild(card)
+        page = _base(size, stats, root, halt)
+        layers = []
+        for part in _sections(page, stats):
+            page.rest()
+            area = page.rect(*part.area)
+            surface = pygame.Surface(area.size, pygame.SRCALPHA)
+            try:
+                part.draw(page.on(surface, area.topleft))
+            except _Halted:
+                raise
+            except Exception:                  # the parent still gets the rest of the page
+                log.exception("Today's play: the %s section could not be drawn", part.name)
+                continue
+            ink = surface.get_bounding_rect()
+            if not ink.w or not ink.h:
+                continue                       # nothing to say (no parties, no animals)
+            layers.append(Layer(part.name, surface.subsurface(ink).copy(), (area.x + ink.x, area.y + ink.y),
+                                part.start, part.duration, page.n(part.rise) if part.rise else 0,
+                                page.n(part.slide) if part.slide else 0, part.wipe))
+        return CardBuild(page.surface, tuple(layers))
+    except _Halted:
+        return None
 
 
-def render_card(size: tuple[int, int], stats, root=None, halt=None) -> pygame.Surface | None:
-    """The static card as one surface, or ``None`` when ``halt()`` stopped the build."""
+def render_card(size, stats, root=None, halt=None) -> pygame.Surface | None:
+    """The whole card, drawn once; ``None`` as soon as ``halt()`` reports True."""
     build = build_card(size, stats, root, halt)
     return None if build is None else build.final()
+
+
+def _render_flat(size, stats, root=None) -> pygame.Surface:
+    """The same sections drawn straight onto the page: what the layers must be equal to."""
+    page = _base(size, stats, root, None)
+    for part in _sections(page, stats):
+        part.draw(page)
+    return page.surface
