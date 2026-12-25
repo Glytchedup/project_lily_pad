@@ -456,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             frame_start = time.perf_counter()
             now = time.monotonic()
             if engine.party:
-                stats.party_playing(now)
+                play.party_playing(now)
 
             events = input_backend.poll()
             if getattr(input_backend, "quit_requested", False):
@@ -493,6 +493,7 @@ def main(argv: list[str] | None = None) -> int:
                 audio.on_celebration()
             if running and escape.update(input_backend.held_keys(), now):
                 log.info("parent escape combo held — exiting cleanly")
+                play.finish(input_backend.held_keys())     # the keys held to leave are not play
                 escaped = True
                 break
 
@@ -505,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             # it says when the party starts; the effect engine says what a
             # party looks like. The party ends when the track does.
             if audio.consume_party_started():
-                stats.on_party(now)
+                play.on_party(now)
                 engine.start_party(now, audio.beat_clock)
             elif engine.party and not audio.party_active:
                 engine.end_party(now)

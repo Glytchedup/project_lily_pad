@@ -62,7 +62,8 @@ _PASSIVE_KINDS = frozenset({"mash_end", "hold_end"})
 # kept down, a burst of keys. They show the child is there, but they are not
 # another key press.
 _DERIVED_KINDS = frozenset({"chord", "hold_start", "mash_start"})
-MAX_WAITING = 64          # actions a ComboFilter holds back before it gives up and counts them
+MAX_WAITING = 2048        # what a ComboFilter holds back before it stops waiting for the oldest:
+                          # far more than a child can do in the seconds an exit takes
 
 
 class PlayStats:
@@ -73,8 +74,10 @@ class PlayStats:
         self._letters: set[str] = set()
         self._counts: dict[str, int] = {}     # insertion order = first seen
         self._parties = 0
+        self._first: float | None = None      # time of the first tick
         self._last: float | None = None       # time of the latest tick
         self._run_start: float | None = None  # first tick of the current run
+        self._into = 0.0                      # the latest tick, in seconds into its own run
         self._played = 0.0                    # closed runs plus the open one
         self._closed = 0.0                    # total of runs already closed
         self._longest = 0.0
@@ -97,7 +100,8 @@ class PlayStats:
         if not isinstance(t, (int, float)) or not math.isfinite(t):
             return None
         if self._last is None:
-            self._last = self._run_start = t
+            self._first = self._last = self._run_start = t
+            self._into = 0.0
             return 0.0
         raw = t
         if t < self._last:
@@ -114,7 +118,8 @@ class PlayStats:
             self._longest_at = self._closed
         # A party is credited ahead of time, so a press during it arrives
         # "early": place it where it really happened, not at the party's end.
-        return self._closed + min(run, max(0.0, raw - self._run_start))
+        self._into = min(run, max(0.0, raw - self._run_start))
+        return self._closed + self._into
 
     def _note_break(self, offset: float) -> None:
         if offset <= 0.0 or (self._breaks and self._breaks[-1] >= offset):
@@ -128,18 +133,20 @@ class PlayStats:
             self._join_oldest()
 
     def _join_oldest(self) -> None:
-        """The oldest break is forgotten: its two sittings become one."""
-        first, second = self._runs[0], self._runs[1]
-        for j, count in enumerate(second):
-            if count:
-                index = int((self._run_at[1] + j * self._bucket_w) // self._bucket_w)
-                if index >= len(first):
-                    first.extend([0] * (index + 1 - len(first)))
-                first[index] += count
-        del self._runs[1], self._run_at[1]
-        self._bucket_count = sum(len(run) for run in self._runs)
-        while self._bucket_count > MAX_BUCKETS:
+        """The oldest break is forgotten: its two sittings become one. The
+        second keeps its presses to within one bucket of the first."""
+        while True:
+            first, second = self._runs[0], self._runs[1]
+            shift = int(round(self._run_at[1], 6) // self._bucket_w)
+            longer = max(0, shift + len(second) - len(first))
+            if self._bucket_count - len(second) + longer <= MAX_BUCKETS or (shift == 0 and self._flat()):
+                break
             self._halve()
+        del self._runs[1], self._run_at[1]     # before the first grows: never over the limit on the way
+        first.extend([0] * longer)
+        for j, count in enumerate(second):
+            first[shift + j] += count
+        self._bucket_count = sum(len(run) for run in self._runs)
 
     def _halve(self) -> None:
         """Full: neighbouring buckets merge, sitting by sitting, and the width doubles."""
@@ -147,15 +154,24 @@ class PlayStats:
         self._bucket_w *= 2.0
         self._bucket_count = sum(len(run) for run in self._runs)
 
+    def _flat(self) -> bool:
+        """Every sitting is down to one bucket: halving again would free nothing.
+        (``MAX_BUCKETS`` is meant to be far above the number of sittings kept.)"""
+        return all(len(run) <= 1 for run in self._runs)
+
     def _note_press(self, offset: float | None) -> None:
         if offset is None:
             return
         self._presses += 1
-        local = max(0.0, offset - self._run_at[-1])
-        index = int(local // self._bucket_w)
+        # Seconds into this sitting, taken from the sitting's own first tick: a difference of
+        # two running totals would put a press exactly on a bucket's edge on the wrong side.
+        local = max(0.0, self._closed - self._run_at[-1]) + self._into
+        index = int(round(local, 6) // self._bucket_w)
         while self._bucket_count + max(0, index + 1 - len(self._runs[-1])) > MAX_BUCKETS:
+            if index == 0 and self._flat():
+                break                          # never spin: this runs on every key press
             self._halve()
-            index = int(local // self._bucket_w)
+            index = int(round(local, 6) // self._bucket_w)
         run = self._runs[-1]
         if index >= len(run):
             self._bucket_count += index + 1 - len(run)
@@ -251,6 +267,14 @@ class PlayStats:
         return self._break_count - trailing + 1
 
     @property
+    def spread(self) -> float:
+        """Seconds from the first thing that happened to the last, silences
+        included: zero when everything came in the same moment."""
+        if self._first is None or self._last is None:
+            return 0.0
+        return max(0.0, self._last - self._first)
+
+    @property
     def bucket_seconds(self) -> float:
         """The finest slice of played time the timeline can tell apart."""
         return self._bucket_w
@@ -260,14 +284,22 @@ class PlayStats:
         the breaks ``timeline`` reports, holding the presses in each
         ``bucket_seconds`` of that sitting, counted from its own start. Empty
         buckets at a sitting's end are left off. No press is shared between
-        two sittings, so each tuple adds up to that sitting's own presses."""
+        two sittings, so each tuple adds up to that sitting's own presses.
+
+        A press with a silence on both sides has no length and so no sitting
+        of its own: it stands at the start of the sitting that follows it, or,
+        with none to follow, at the very end of the one before."""
         runs = [list(run) for run in self._runs]
         if len(runs) > 1 and self._run_at[-1] >= self._played:
-            tail = sum(runs.pop())             # a lone press after the last break:
-            if tail:                           # it has no sitting of its own
-                if not runs[-1]:
-                    runs[-1].append(0)
-                runs[-1][-1] += tail
+            tail = sum(runs.pop())
+            if tail:
+                length = self._run_at[-1] - self._run_at[-2]
+                index = int(round(length, 6) // self._bucket_w)
+                # A sitting that ended in a long party has time with no buckets yet. It gets
+                # them here, within a limit, so that no party can make this list endless.
+                index = max(0, min(index, len(runs[-1]) - 1 + MAX_BUCKETS))
+                runs[-1].extend([0] * (index + 1 - len(runs[-1])))
+                runs[-1][max(index, len(runs[-1]) - 1)] += tail
         return tuple(tuple(run) for run in runs)
 
     @property
@@ -282,7 +314,7 @@ class PlayStats:
         if not total > 0.0:
             return PlayTimeline(0.0, (0.0,) * bins, (), (), None)
         out = [0.0] * bins
-        width, last = self._bucket_w, bins - 1
+        width, last, scale = self._bucket_w, bins - 1, bins / total
         for r, counts in enumerate(self._runs):
             start = min(self._run_at[r], total)
             end = min(self._run_at[r + 1], total) if r + 1 < len(self._runs) else total
@@ -291,15 +323,16 @@ class PlayStats:
                     continue
                 lo = min(start + index * width, end)     # a bucket stops where its sitting does
                 hi = min(lo + width, end)
-                if hi <= lo:                   # presses on a sitting's very last instant
-                    out[min(last, int(math.nextafter(lo, 0.0) / total * bins))] += count
+                # Measured in bins and rounded: a sitting that ends on a bin's edge must not be
+                # moved across it, or shaved to a sliver, by the last bit of a float.
+                a, b = round(lo * scale, 9), round(hi * scale, 9)
+                if b - a < 1e-6:               # presses on a sitting's very last instant:
+                    out[max(0, min(last, math.ceil(a) - 1))] += count       # the bin that ends there
                     continue
-                first = min(last, int(lo / total * bins))
-                final = min(last, int(math.nextafter(hi, lo) / total * bins))
-                for b in range(first, final + 1):
-                    overlap = min(hi, (b + 1) * total / bins) - max(lo, b * total / bins)
+                for k in range(min(last, int(a)), min(last, math.ceil(b) - 1) + 1):
+                    overlap = min(b, k + 1) - max(a, k)
                     if overlap > 0.0:
-                        out[b] += count * overlap / (hi - lo)
+                        out[k] += count * overlap / (b - a)
 
         def frac(offset: float) -> float:
             return min(1.0, max(0.0, offset / total))
@@ -320,53 +353,110 @@ class ComboFilter:
     """Feeds a ``PlayStats``, but keeps the parent's exit gesture out of it.
 
     Leaving the app means holding the escape combo, and those keys are key
-    presses like any other. So an action from a combo key waits here. It is
-    counted, with the time it happened, as soon as the child does anything
-    else or every combo key has come up: either way it was play, or a change
-    of mind. If the app exits first it is never counted, and a parent who
-    leaves an untouched keyboard is told "no play yet".
+    presses like any other. Whether a press of a combo key is play or the
+    start of an exit cannot be told while the key is down, so that press, and
+    what it set off, is in doubt until the key comes up (it was play) or the
+    app exits (it was the gesture, and ``finish`` leaves it out).
 
-    Whatever waits is released before anything later is counted, so the stats
-    always hear the session in the order it happened.
+    ``PlayStats`` must hear the session in the order it happened: something
+    counted late reads as a silence and splits a sitting. So while anything
+    is in doubt, everything after it waits in the same line, other keys,
+    animals and parties included, and the line is replayed in order.
+
+    The line is capped at ``MAX_WAITING``. A combo key that stays down while
+    that much play piles up behind it was pressed long before any exit, so
+    its press is counted as play and the line moves on; an exit that follows
+    cannot take it back. A parent's five seconds cannot fill the line.
     """
 
     def __init__(self, stats: PlayStats, combo) -> None:
         self.stats = stats
         self.combo = frozenset(combo)
-        self._waiting: list[tuple] = []        # (feed, what, time), oldest first
+        self._waiting: list[tuple] = []        # (feed, args, press), oldest first
+        self._serial = 0
+        self._doubt: set[int] = set()          # presses of combo keys that are still down
+        self._down: dict[str, int] = {}        # combo key -> its press, while that is in doubt
+        self._latest: int | None = None        # the press being handled now, if it is in doubt
+
+    # Everything that moves the stats' clock comes through one of these four.
 
     def on_action(self, action, t: float) -> None:
-        if getattr(action, "kind", "") in _PASSIVE_KINDS:
-            self.stats.on_action(action, t)    # a release proves nothing either way
+        kind = getattr(action, "kind", "")
+        if kind in _PASSIVE_KINDS:
+            self.stats.on_action(action, t)    # a release: the stats take no time from it
             return
         key = getattr(action, "key", "")
-        if key in self.combo or (self._waiting and not key):
-            # A combo key, or something the mapper derived while one waits.
-            self._hold(self.stats.on_action, action, t)
+        if kind == "hold_start":
+            press = self._down.get(key)        # it belongs to the press of the key held
+        elif kind in _DERIVED_KINDS:
+            press = self._latest               # a chord or a mash: to the press that made it
         else:
-            self._release()                    # another key: the child is playing
-            self.stats.on_action(action, t)
+            press = None
+            if key in self.combo:
+                if key in self._down:          # pressed again: it had come up, so that press was play
+                    self._doubt.discard(self._down[key])
+                    self._advance()
+                self._serial += 1
+                press = self._down[key] = self._serial
+                self._doubt.add(press)
+            self._latest = press
+        self._put(self.stats.on_action, (action, t), press)
 
     def on_animal(self, name: str, t: float) -> None:
-        """An animal summoned while a combo key waits came from that key, and waits with it."""
-        if self._waiting:
-            self._hold(self.stats.on_animal, name, t)
+        """An animal belongs to the key press being handled when it appears."""
+        self._put(self.stats.on_animal, (name, t), self._latest)
+
+    def on_party(self, t: float, seconds: float = 0.0) -> None:
+        self._put(self.stats.on_party, (t, seconds), None)
+
+    def party_playing(self, t: float) -> None:
+        feed = self.stats.party_playing
+        if self._waiting and self._waiting[-1][0] == feed:
+            self._waiting[-1] = (feed, (t,), None)     # called every frame: only the latest matters
         else:
-            self.stats.on_animal(name, t)
+            self._put(feed, (t,), None)
+
+    # The two moments something in doubt is decided.
 
     def settle(self, held) -> None:
-        """Call once a frame with the keys now down: with no combo key among
-        them, whatever was waiting is the child's and is counted."""
-        if self._waiting and not any(key in held for key in self.combo):
-            self._release()
+        """Call once a frame, after the frame's keys, with the keys now down.
+        A combo key that has come up was play: its press, and whatever waited
+        behind it, is counted."""
+        self._latest = None
+        for key in [key for key in self._down if key not in held]:
+            self._doubt.discard(self._down.pop(key))
+        self._advance()
 
-    def _hold(self, feed, what, t: float) -> None:
-        self._waiting.append((feed, what, t))
-        if len(self._waiting) > MAX_WAITING:   # a key wedged down: do not grow
-            feed, what, t = self._waiting.pop(0)
-            feed(what, t)
-
-    def _release(self) -> None:
+    def finish(self, held=None) -> None:
+        """The app is leaving by the escape combo. Presses of combo keys that
+        are still down are the gesture: they, and what they set off, are left
+        out, and everything else that waited is counted in order. ``held`` is
+        the keys now down; without it every press in doubt is the gesture."""
+        self._latest = None
+        if held is not None:
+            for key in [key for key in self._down if key not in held]:
+                self._doubt.discard(self._down.pop(key))
         waiting, self._waiting = self._waiting, []
-        for feed, what, t in waiting:
-            feed(what, t)
+        gesture, self._doubt, self._down = self._doubt, set(), {}
+        for feed, args, press in waiting:
+            if press not in gesture:
+                feed(*args)
+
+    def _put(self, feed, args, press) -> None:
+        if not self._waiting and press not in self._doubt:
+            feed(*args)                        # nothing is in doubt: count it now
+            return
+        self._waiting.append((feed, args, press))
+        if len(self._waiting) > MAX_WAITING:   # a key wedged down for good: stop waiting for it
+            self._doubt.discard(self._waiting[0][2])
+            self._advance()
+
+    def _advance(self) -> None:
+        """Count from the front of the line, up to the first thing still in doubt."""
+        count = 0
+        while count < len(self._waiting) and self._waiting[count][2] not in self._doubt:
+            count += 1
+        if count:
+            ready, self._waiting = self._waiting[:count], self._waiting[count:]
+            for feed, args, _ in ready:
+                feed(*args)
