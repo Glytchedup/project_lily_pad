@@ -13,7 +13,8 @@ Offline. It reads the generated masters and their receipts from --src:
 and writes the files, the manifest's ``[page]`` and ``[props]`` tables and their CREDITS rows.
 Strips are stored 1920 px wide for a 1080-row screen. The bank is placed here, once: its lip
 sits at ``LIP`` of the screen height in the centre column and its feet leave the bottom corners
-to the water. Rerunning writes the same bytes.
+to the water. Its face is deepened below the lit lip, so that the cream word stands out on it.
+Rerunning writes the same bytes.
 """
 
 import argparse
@@ -36,6 +37,8 @@ W, H = 1920, 1080
 LIP = 0.65            # the bank's lip in the centre column, as a fraction of the screen height
 BANK_WIDTH = 0.88     # the painted bank's width as a fraction of the screen width
 BANK_FOOT = 0.66      # this much of the cut-out's height is on screen; the rest is below the bottom edge
+SHADE_FROM, SHADE_FULL = 0.024, 0.065   # the face's shading eases in between these depths below the lip
+SHADE, SHADE_FOOT = 0.78, 0.74          # what is left of the painting's colour there, and at the bank's foot
 DAISY_HEIGHT, DUCKLING_HEIGHT = 128, 260
 DAISIES = ("coral", "white", "yellow")
 ORIGIN = "AI-generated original; no reference to existing characters"
@@ -89,6 +92,34 @@ def place_bank(cut):
     return strip, top
 
 
+def ease(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def lip_line(alpha):
+    """The bank's top row in every column, grass blades smoothed away."""
+    solid = alpha > 127
+    columns = np.arange(alpha.shape[1])
+    has = solid.any(axis=0)
+    lip = np.interp(columns, columns[has], np.argmax(solid, axis=0)[has])
+    reach = max(1, round(0.02 * W))
+    return ndi.uniform_filter1d(ndi.median_filter(lip, 2 * reach + 1, mode="nearest"), reach, mode="nearest")
+
+
+def deepen(strip):
+    """Shade the bank's face below its lit lip, darkening on towards the foot. Alpha is kept."""
+    rgba = np.array(strip)
+    lip = lip_line(rgba[..., 3])
+    depth = np.arange(strip.height)[:, None] - lip[None, :]
+    start, full = SHADE_FROM * H, SHADE_FULL * H
+    foot = strip.height - lip.min()
+    gain = (1 - (1 - SHADE) * ease((depth - start) / (full - start))
+            - (SHADE - SHADE_FOOT) * ease((depth - full) / (foot - full)))
+    rgba[..., :3] = np.round(rgba[..., :3] * gain[..., None]).astype(np.uint8)
+    return Image.fromarray(rgba, "RGBA")
+
+
 def sprite(image, height):
     box = image.getchannel("A").getbbox()
     image = image.crop(box)
@@ -128,7 +159,7 @@ def main(argv=None):
 
     bank, bank_top = place_bank(cut_bank(src / "page/bank.png"))
     images = {"page/day.webp": plate(src / "page/sky.png"), "page/night.webp": plate(src / "page/night.png"),
-              "page/bank.webp": bank, **cut_props(src)}
+              "page/bank.webp": deepen(bank), **cut_props(src)}
     masters = {"page/day.webp": "page/sky.png", "page/night.webp": "page/night.png", "page/bank.webp": "page/bank.png",
                "props/duckling.webp": "props/duckling.png",
                **{f"props/daisy_{c}.webp": "props/daisies.png" for c in DAISIES}}
