@@ -422,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     stats = PlayStats()
     play = ComboFilter(stats, cfg.escape.combo)     # the exit gesture is not the child's play
     def animal_shown(name, now):
-        stats.on_animal(name, now)
+        play.on_animal(name, now)
         audio.note_animal(name, now)   # the "animals" reward rule counts these
 
     engine.on_animal = animal_shown

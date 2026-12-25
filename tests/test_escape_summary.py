@@ -225,3 +225,32 @@ def test_exit_after_real_play_reports_exactly_the_real_presses(tmp_path, monkeyp
     assert got["letters"] == {"G"} and got["sittings"] == 1
     # G to the 5 key and no further (main stamps a frame's actions just before polling).
     assert got["time_played"] == pytest.approx(at["5"] - at["G"], abs=.1)
+
+
+def test_a_letter_key_combo_leaves_no_animal_behind_in_the_app(tmp_path, monkeypatch):
+    # G and L each summon an animal the moment they go down. The app must hand
+    # those to the filter too, or the exit gesture puts two animals on the card.
+    offered = []
+    real = app.ComboFilter.on_animal
+
+    def spy(self, name, t):
+        offered.append(name)
+        real(self, name, t)
+
+    monkeypatch.setattr(app.ComboFilter, "on_animal", spy)
+    got, _, _ = _run_scripted_exit(tmp_path, monkeypatch,
+                                   _press_combo(0.05, combo=("G", "L")), combo=("G", "L"))
+    assert len(offered) == 2                    # the animals did appear
+    assert got == dict(presses=0, time_played=0.0, sittings=0, letters=frozenset(),
+                       animals=frozenset(), histogram=0.0)
+
+
+def test_a_shift_tapped_just_before_the_exit_is_still_the_childs(tmp_path, monkeypatch):
+    # Nothing else is pressed after the tap, so only the per-frame settle() can
+    # count it: without that call the tap leaves with the parent's gesture.
+    script = [
+        (0.05, "G", True), (0.10, "G", False),
+        (0.20, "LEFTSHIFT", True), (0.25, "LEFTSHIFT", False),
+    ] + _press_combo(0.4)
+    got, _, _ = _run_scripted_exit(tmp_path, monkeypatch, script)
+    assert got["presses"] == 2 and got["histogram"] == pytest.approx(2)
