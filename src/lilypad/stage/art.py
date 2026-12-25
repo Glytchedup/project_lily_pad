@@ -40,7 +40,7 @@ _DAISIES = ((240, 138, 112), (250, 246, 236), (250, 206, 90))
 PIP_POSES = ("idle", "blink", "cheer")
 LILY_POSES = ("tummy", "wave", "sit", "sit_blink", "cheer")
 DAISY_STEPS = (0.35, 0.70, 1.0)
-DUCKLING_HEIGHTS = (0.17, 0.14)          # up to five of them, and more than five
+DUCKLING_HEIGHTS = (0.17, 0.14, 0.115)   # for up to five, six to eight, nine and ten
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
 #: Bytes of dimmed copies kept: about nine friends, or every small picture there is. A count
@@ -511,8 +511,8 @@ class StageArt:
         pygame.draw.circle(art, (240, 160, 50), (50, 48), 15)
         return art
 
-    def _build_ducklings(self) -> tuple[Sprite, Sprite]:
-        """The duckling at both counting sizes, anchored at its feet."""
+    def _build_ducklings(self) -> tuple[Sprite, ...]:
+        """The duckling at each counting size, anchored at its feet."""
         art = None
         if name := _table(self._stage, "props").get("duckling"):
             try:

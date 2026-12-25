@@ -582,3 +582,29 @@ def test_the_same_script_twice_is_the_same_party_to_the_pixel(size):
         return cues, pictures
 
     assert party() == party()
+
+
+# ------------------------------------------------------------------ Space over the beat hops
+
+
+def test_space_takes_over_a_beat_hop_without_a_jump(room):
+    companions, h = room.engine.companions, SIZE[1]
+
+    def height() -> float:
+        return companions._airborne(room.now) * h
+
+    room.start()
+    room.run(2.0)
+    while height() < 0.025 * h:             # near the top of a beat hop
+        room.run(FRAME)
+    heights = [height()]
+    room.heard.clear()
+    room.engine.spawn(Action("space", "SPACE"), room.now)
+    room.heard += [(room.now, cue) for cue in room.engine.drain_cues()]
+    assert room.said("boing") and height() == pytest.approx(heights[0], abs=0.5)
+    for _ in range(round(1.0 / FRAME)):
+        room.run(FRAME)
+        heights.append(height())
+    assert max(heights) == pytest.approx(0.15 * h, abs=1.0)
+    # A whole Space hop leaves the ground at 0.02 of the screen a frame.
+    assert max(abs(b - a) for a, b in pairwise(heights)) <= 0.02 * h + 1

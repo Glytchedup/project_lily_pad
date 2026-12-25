@@ -54,7 +54,7 @@ class PartyShow:
         self._sway = 0.0
         self._line_due = True                   # the party is still to be announced
         #: Who is dancing. A friend already up, such as the one that earned the party, joins in.
-        self._friend = self._engine._friend
+        self._friend = self._engine.friend_up
         self._pressed_at = self._friend.arrived_at if self._friend is not None else float("-inf")
 
     def set_clock(self, clock) -> None:
@@ -75,11 +75,11 @@ class PartyShow:
         engine = self._engine
         if not self.active:
             return False
-        up = engine._friend
+        up = engine.friend_up
         if up is not None and up.name == name:
             self._friend, self._new_turn = up, True     # no swap on top of its peekaboo
             return False
-        since = engine._subject_at if engine.counting.active else self._pressed_at
+        since = engine.subject_at if engine.counting.active else self._pressed_at
         if now - since >= PRESS_EVERY:
             self._pressed_at = now
             self._friend = engine.bring(name, key, now, speaks=True, calls=False, met=True)
@@ -135,15 +135,15 @@ class PartyShow:
         """Pip's and Lily's part in the dance, around a wave or a slap's happy face."""
         companions = self._engine.companions
         lily = LILY_BARS[(self._bars - 1) % len(LILY_BARS)] if self._bars else "tummy"
-        for showing, wanted, show in ((companions._pip_pose, "cheer", companions.pip_pose),
-                                      (companions._lily_pose, lily, companions.lily_pose)):
+        for showing, wanted, show in ((companions.pip_asked, "cheer", companions.pip_pose),
+                                      (companions.lily_asked, lily, companions.lily_pose)):
             pose, until = showing
             if now >= until or (until == math.inf and pose != wanted):
                 show(wanted, math.inf)
 
     def _open_daisies(self, now: float) -> None:
         daisies, rng = self._engine.daisies, self._engine.rng
-        folded = [key for key in _KEYS if key not in daisies._open]     # the child's are hers
+        folded = [key for key in _KEYS if not daisies.is_open(key)]     # the child's are hers
         for key in rng.sample(folded, rng.randint(*DAISIES_A_BAR)):
             daisies.press(key, now)
 
@@ -159,12 +159,12 @@ class PartyShow:
     def _say_line(self, now: float) -> None:
         """Announce the party, once whoever is up has said everything."""
         up = self._friend
-        if not self._line_due or (up is not None and (up.busy(now) or up._move in ("down", "wait"))):
+        if not self._line_due or (up is not None and (up.busy(now) or up.ducked)):
             return
         self._line_due = False
         self._engine.emit(Cue("say", "praise/party_start"))
         if up is not None:                      # its own key only gets a nod meanwhile
-            up._busy_until = now + LINE_SECONDS
+            up.speaking_until(now + LINE_SECONDS)
 
     def _rotate(self, now: float) -> None:
         up = self._friend

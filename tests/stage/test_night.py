@@ -518,8 +518,10 @@ def test_a_new_day_never_leaves_the_screen_black():
         room.press(key)
     room.run(2.5, held=COMBO)
     assert room.phases[-2:] == ["night", "day"]
-    assert not room.engine.asleep and room.brightness() > 100
+    assert not room.engine.asleep and room.brightness() > 30        # the dawn has only begun
     assert not room.engine.subjects()
+    room.run(3.0)
+    assert room.brightness() > 100
 
 
 def test_a_press_held_back_by_a_slap_at_the_end_of_dusk_does_nothing_at_goodnight():
@@ -630,3 +632,160 @@ def test_a_stall_at_goodnight_never_speaks_from_a_black_screen():
     assert not room.said(start)
     room.press("C")
     assert not room.engine.asleep
+
+
+# ----------------------------------------------- held-back keys and sleepy friends
+
+SLAP = ("TAB", "CAPSLOCK", "ESC")             # none of these brings anybody
+
+
+def _slap(room, held=()):
+    for key in SLAP:
+        room.press(key)
+        room.run(0.02, held=held, step=0.01)
+
+
+@pytest.mark.parametrize("key", ["C", "3", "SPACE"])
+def test_a_key_held_back_at_the_end_of_dusk_only_gets_its_acknowledgement(key):
+    room = Room()
+    room.combo()
+    began = room.began
+    room.run(began + 59.0 - room.now)
+    _slap(room)
+    room.run(began + 59.95 - room.now, step=0.01)
+    room.press(key)
+    assert room.engine.phase == "dusk"
+    room.until("goodnight", limit=1.0)
+    heard = len(room.cues)
+    room.run(0.4, step=0.01)                      # it is let go 0.15 s after it went down
+    assert not [c for _, c in room.cues[heard:] if c.kind != "hush"]
+    assert not room.engine.subjects()
+
+
+def test_the_friends_key_held_back_at_the_end_of_day_gets_a_nod_at_dusk():
+    room = Room()
+    room.press("C")
+    room.run(2.5)                                 # her name and her moo are over
+    room.run(1.0, held=COMBO, step=0.01)
+    _slap(room, held=COMBO)
+    room.run(0.9, held=COMBO, step=0.01)
+    heard = len(room.cues)
+    room.press("C")
+    assert room.engine.phase == "day"
+    rest = dict(room.engine.subjects())["cow"].top
+    tops = []
+    for _ in range(40):
+        room.run(0.01, held=COMBO, step=0.01)
+        tops.append(dict(room.engine.subjects())["cow"].top)
+    assert room.engine.phase == "dusk"
+    assert 0 < max(tops) - rest <= 0.02 * SIZE[1] + 1 and tops[-1] == rest
+    assert [c.kind for _, c in room.cues[heard:]] == ["tap"]
+
+
+def test_a_friend_still_owing_its_sound_dozes_when_the_combo_starts_dusk():
+    room = Room()
+    room.engine.voice_seconds = lambda name: 1.0
+    room.run(1.9, held=COMBO)
+    room.press("C")
+    room.run(0.4, held=COMBO)                     # dusk, between its name and its moo
+    assert room.engine.phase == "dusk"
+    room.run(3.0)
+    assert room.engine.friend_up.eyes_shut(room.now) and not room.said(kind="voice")
+
+
+def test_a_friend_still_owing_its_sound_dozes_when_the_timed_dusk_begins():
+    room = Room(wind_down_minutes=0.1)
+    room.engine.voice_seconds = lambda name: 1.0
+    for i in range(400):                          # a new friend every 3.5 s: never an empty page
+        if i % 14 == 0:
+            room.press("CD"[i // 14 % 2])
+        room.run(STEP * 5)
+        if room.engine.phase != "day":
+            break
+    assert room.engine.phase == "dusk"
+    assert room.engine.friend_up is not None and room.engine.friend_up.sleepy
+    heard = len(room.cues)
+    room.run(4.0)
+    assert not [c for _, c in room.cues[heard:] if c.kind == "voice"]
+
+
+# ------------------------------------------------------------------ engaged play
+
+def test_a_stall_that_ends_with_a_key_press_is_not_play():
+    room = Room(wind_down_minutes=0.25)           # 15 s
+    for _ in range(5):
+        room.now += 8.0
+        room.press("LEFTSHIFT")                   # brings nobody: dusk would not have to wait
+        room.engine.update(8.0, room.now)
+        room._note()
+    room.run(1.0)
+    assert room.engine.phase == "day"
+
+
+# ----------------------------------------------------------------------- the dawn
+
+def _rest(room):
+    """Put to bed, rested, and woken: a new day begins on this very instant."""
+    room.put_to_bed()
+    room.run(61.0, step=0.5)
+    room.press("LEFTSHIFT")
+    assert room.engine.phase == "day"
+    return room.now
+
+
+def _combo_dawn(room):
+    """Put to bed, then the parent's hold on the black screen: return when the day began."""
+    room.put_to_bed()
+    for key in COMBO:
+        room.press(key)
+    while room.engine.phase != "day":
+        room.run(STEP, held=COMBO)
+    return room.now
+
+
+@pytest.mark.parametrize("light,day", [("day", PageGrade()), ("moon", PageGrade(night=1.0, disc=MOON))])
+def test_a_new_day_dawns_in_six_steps(light, day):
+    room = Room(rest_minutes=1.0, light=light)
+    assert room.night.grade(room.now) == day      # no dawn before the first night
+    for by_combo in (False, True):
+        began = _combo_dawn(room) if by_combo else _rest(room)
+        dark = room.night.grade(began)
+        assert (dark.night, dark.disc, dark.sink, dark.figures) == (1.0, AMBER, 1.0, 0.8)
+        assert dark.level == pytest.approx(0.72)
+        half = room.night.grade(began + 1.5)
+        assert half.sink == pytest.approx(0.5) and half.figures == 1.0
+        assert half.level == pytest.approx(0.86)
+        assert room.night.grade(began + 3.0) == day
+        for step in range(6):                     # one value for the whole of each step
+            inside = {room.night.grade(began + 0.5 * step + t) for t in (0.001, 0.25, 0.499)}
+            assert len(inside) == 1
+            assert inside.pop().figures == (0.8 if step < 3 else 1.0)
+        assert len({room.night.grade(began + i * 0.01) for i in range(300)}) == 6
+        room.run(4.0)
+
+
+def test_the_page_comes_up_with_the_dawn_and_everything_else_is_day_at_once():
+    room = Room(rest_minutes=1.0)
+    _rest(room)
+    seen = []
+    for _ in range(8):
+        seen.append(room.brightness())
+        room.run(0.5)
+    assert seen == sorted(seen) and seen[-1] > 2 * seen[0]
+    assert max(b - a for a, b in zip(seen, seen[1:])) < (seen[-1] - seen[0]) / 2
+
+    start = room.now
+    _rest(room)
+    room.run(0.2)                                 # not on top of the key that woke it
+    room.press("C")
+    room.run(2.0)
+    assert [c.kind for c in room.said(start, "voice")] == ["voice"]
+    assert not room.night.sleepy and not room.night.party_blocked
+
+
+def test_a_rest_taken_by_day_does_not_darken_the_morning():
+    room = Room(rest_minutes=1.0, sleep_timeout=5.0)
+    room.run(70.0, step=0.5)
+    assert room.engine.asleep
+    room.press("C")
+    assert {room.night.grade(room.now + i * 0.1) for i in range(40)} == {PageGrade()}

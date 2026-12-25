@@ -321,7 +321,7 @@ def test_the_row_is_centred_stands_on_the_lip_and_is_clear_of_lily_and_pip(size,
     row = stage.ducklings()
     assert abs(row.centerx - w / 2) <= 2
     assert row.left >= 0 and row.right <= w
-    height = (0.17 if len(rects) <= 5 else 0.14) * h
+    height = (0.17 if len(rects) <= 5 else 0.14 if len(rects) <= 8 else 0.115) * h
     lay = engine.layout
     for rect in rects:
         assert rect.h == pytest.approx(height, abs=2)
@@ -364,7 +364,7 @@ def _showing_through_the_bank(stage, rest):
 @pytest.mark.parametrize("size", SIZES)
 def test_a_duckling_never_shows_through_the_solid_bank(size, monkeypatch):
     stage = Stage(size)
-    monkeypatch.setattr(stage.engine, "_show_word", False)
+    monkeypatch.setattr(stage.engine, "show_word", False)
     rest = pygame.Surface(size)
     stage.engine.draw(rest)
     stage.press("0")
@@ -394,6 +394,19 @@ def test_after_a_stall_the_overdue_ducklings_still_come_one_at_a_time(stage, sta
     assert stage.word() == ("four", 1.0)
     stage.step(1.0)
     assert not stage.counting.active
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("key,height", [("5", 0.17), ("6", 0.14), ("8", 0.14), ("9", 0.115),
+                                        ("0", 0.115)])
+def test_a_long_row_uses_a_smaller_duckling_and_keeps_to_the_mound(size, key, height):
+    stage = Stage(size)
+    w, h = size
+    stage.press(key)
+    stage.step((int(key) or 10) * 0.8 + 1.0)
+    rects = stage.rects()
+    assert [rect.h for rect in rects] == pytest.approx([height * h] * len(rects), abs=2)
+    assert rects[-1].centerx - rects[0].centerx <= 0.50 * w + 2
 
 
 def _feet_showing(stage, rect):

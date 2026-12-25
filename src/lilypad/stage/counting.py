@@ -25,10 +25,9 @@ HOP, HOP_SECONDS = 0.03, 0.35
 SPEAKS_FOR = 0.9             # how long the narrator is taken to be busy after a number
 NOT_WITHIN = 0.5             # a new subject is not replaced sooner than this
 SPACING = 0.085              # of the screen's width, between neighbours
-ROW_WIDTH = 0.80             # of the screen's width, shared out among a long row
-#: Of the screen's width, from the first duckling to the last: what the painted mound holds.
-#: Further out the lip falls away to the water, where Lily and Pip sit.
-ROW_REACH = 0.60
+#: Of the screen's width, from the first duckling to the last: the flat top of the painted
+#: mound. Further out the lip falls away to the water, where Lily and Pip sit.
+ROW_REACH = 0.50
 SINK = 0.025                 # feet below the lip, deep enough for the grass to hide them
 SHOULDER = 0.02              # lower still, at most, where the lip falls away under one foot
 GRASS = 0.03                 # a hidden duckling's head is at least this far under the lip
@@ -36,6 +35,11 @@ GRASS = 0.03                 # a hidden duckling's head is at least this far und
 
 def _ease_out(u: float) -> float:
     return 1.0 - (1.0 - u) ** 3
+
+
+def _size(n: int) -> int:
+    """Which of the duckling pictures a row of ``n`` uses: the longer, the smaller."""
+    return 0 if n <= 5 else 1 if n <= 8 else 2
 
 
 def _feet(sprite) -> range:
@@ -52,7 +56,7 @@ class _Row:
         lay = engine.layout
         self.n, self.key, self.started = n, key, now
         self.sprite = sprite
-        spacing = lay.w * min(SPACING, ROW_WIDTH / n, ROW_REACH / max(1, n - 1))
+        spacing = lay.w * min(SPACING, ROW_REACH / max(1, n - 1))
         #: (x, y of the feet at rest, how far down is out of sight)
         self.spots: list[tuple[float, float, float]] = []
         for i in range(n):
@@ -139,11 +143,11 @@ class Counting:
             return True
         # With ducklings only on their way down the engine asks at once, however new the
         # friend that sent them there.
-        since = row.started if row is not None else self._engine._subject_at
+        since = row.started if row is not None else self._engine.subject_at
         if now - since < NOT_WITHIN:
             return False
         self._engine.take_stage(now)                     # first: it sends away what is there
-        size = 0 if n <= 5 else 1
+        size = _size(n)
         self._rows.append(_Row(n, key, self._engine, self._engine.art.ducklings[size],
                                self._feet[size], now))
         return True
@@ -221,7 +225,7 @@ class Counting:
 
     def word(self, now: float):
         """``(sprite from engine.art.word, alpha 0..1)`` or None."""
-        if not self._engine._show_word:
+        if not self._engine.show_word:
             return None
         for row in reversed(self._rows):
             if row.up and (alpha := row.word_alpha(now)) > 0.0:

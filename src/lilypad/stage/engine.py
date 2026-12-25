@@ -48,7 +48,7 @@ class StageEngine:
         self.rng = rng or random.Random(_SEED if lily_seed is None else lily_seed)
         self.layout = Layout(size)
         self.art = StageArt(self.layout, root=root, lily=cfg.scene.lily)
-        self._show_word = cfg.stage.word
+        self.show_word = cfg.stage.word          # print names and numbers on the bank
         self._sleep_timeout = cfg.display.sleep_timeout
 
         #: Set by the main loop: called with (name, now) when a press brings a friend up.
@@ -99,6 +99,16 @@ class StageEngine:
     @property
     def beat_clock(self):
         return self.party_show.clock
+
+    @property
+    def friend_up(self) -> Friend | None:
+        """The friend on the page, sinking by itself or not; None once it has made way."""
+        return self._friend
+
+    @property
+    def subject_at(self) -> float:
+        """When the page was last cleared for a new subject."""
+        return self._subject_at
 
     @property
     def friend(self) -> str | None:
@@ -194,14 +204,14 @@ class StageEngine:
         self._subject_at = now
 
     def bring(self, name: str, key: str, now: float, *, speaks: bool = True, calls: bool = True,
-              sleepy: bool | None = None, met: bool = True) -> Friend:
+              sleepy: bool | None = None, met: bool = True, word: bool | None = None) -> Friend:
         """Bring a friend up. ``met=False`` when no press asked for it, so it is not counted."""
         self.take_stage(now)
         self._friend = Friend(
             name, key, self.art, now, hold=self.night.hold_seconds, emit=self.emit,
             name_seconds=lambda n: self.name_seconds(n), voice_seconds=lambda n: self.voice_seconds(n),
             sleepy=self.night.sleepy if sleepy is None else sleepy,
-            speaks=speaks, calls=calls, word=self._show_word)
+            speaks=speaks, calls=calls, word=self.show_word if word is None else word)
         if met:
             self.last_friend = name
             if name not in self.friends_met:
@@ -224,7 +234,7 @@ class StageEngine:
             self.fall_asleep(now)
         if self.asleep:
             return
-        if (action := self._presses.poll(now)) is not None:
+        if (action := self._presses.poll(now)) is not None and not self.night.press(action.key, now):
             self._act(action, now)
         if self.party:
             self.party_show.update(now)

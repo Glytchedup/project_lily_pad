@@ -39,10 +39,14 @@ class Companions:
     # --------------------------------------------------------------- requests
 
     def hop(self, now: float, height: float = HOP_HEIGHT, seconds: float = HOP_SECONDS) -> bool:
-        """Pip hops (height in screen heights). False if he is still in the air."""
-        if now < self._hop[0] + self._hop[1]:
+        """Pip hops (height in screen heights). One higher than the hop he is in takes over
+        from where he is; any other is refused (False) while he is in the air."""
+        started, lasting, top = self._hop
+        if now < started + lasting and height <= top:
             return False
-        self._hop = (now, seconds, height)
+        # Joined on the way up, at the point of the new hop where he already is.
+        joined = (1.0 - math.sqrt(1.0 - self._airborne(now) / height)) / 2.0
+        self._hop = (now - joined * seconds, seconds, height)
         return True
 
     def lean(self, side: int, now: float) -> None:
@@ -66,6 +70,16 @@ class Companions:
 
     def lily_pose(self, pose: str, until: float) -> None:
         self._lily_pose = (pose, until)
+
+    @property
+    def pip_asked(self) -> tuple[str, float]:
+        """The pose Pip was last asked to hold, and until when."""
+        return self._pip_pose
+
+    @property
+    def lily_asked(self) -> tuple[str, float]:
+        """The pose Lily was last asked to hold, and until when."""
+        return self._lily_pose
 
     # ------------------------------------------------------------------ time
 

@@ -43,6 +43,10 @@ class Daisies:
         daisy.held = on
         daisy.fold_at = float("inf") if on else max(now, daisy.opened_at + STAY_SECONDS)
 
+    def is_open(self, key: str) -> bool:
+        """This key's daisy is on the page, open, opening or folding."""
+        return key in self._open
+
     def clear(self) -> None:
         self._open.clear()
 

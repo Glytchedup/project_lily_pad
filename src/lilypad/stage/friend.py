@@ -87,7 +87,28 @@ class Friend:
         """Its name or its own sound is being said, or is about to be."""
         return now < self._busy_until
 
+    @property
+    def ducked(self) -> bool:
+        """Going down or waiting behind the bank in a game of peekaboo."""
+        return self._move in ("down", "wait")
+
     # --------------------------------------------------------------- requests
+
+    def speaking_until(self, until: float) -> None:
+        """Treat it as speaking until then: its own key only gets a nod."""
+        self._busy_until = until
+
+    def doze(self, hold: float) -> None:
+        """Sleepy from now on: eyes shut, ``hold`` after a press, no own sound still to come.
+        A sound that is already sounding is left to finish."""
+        self.sleepy, self._hold = True, hold
+        if not self._calls:
+            return
+        if self._name_due is not None:
+            self._busy_until = self._name_due + self._name_seconds(self.name)
+        elif self._voice_due is not None:
+            self._busy_until = self._voice_due - VOICE_GAP
+        self._calls, self._voice_due = False, None
 
     def keep(self, now: float) -> None:
         """Somebody pressed something: whatever it was, do not leave on top of it."""
@@ -188,7 +209,7 @@ class Friend:
     # --------------------------------------------------------------- picture
 
     def eyes_shut(self, now: float) -> bool:
-        return (self.sleepy or self._move in ("down", "wait")
+        return (self.sleepy or self.ducked
                 or 0.0 <= now - self.arrived_at - BLINK_AT < BLINK_SECONDS)
 
     def _at(self, now: float) -> tuple[float, float]:

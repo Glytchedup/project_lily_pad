@@ -25,6 +25,9 @@ DUSK_HOLD = 5.0
 DUSK_LEVEL = 0.72             # how bright the page is once the sun is down
 DIM_FIGURES = 0.8
 GRADE_STEPS = 60              # dusk changes the light in this many steps
+DAWN_SECONDS = 3.0            # a new day's light comes up over this long
+DAWN_STEPS = 6
+MAX_PLAY_STEP = 0.5           # the most one frame adds to play time: a stall is not play
 SLEEPER_AT = 0.6              # into goodnight: the last friend comes up, asleep
 SAY_AFTER = 1.0               # after it rose: "night night, cow"
 FADE_AT, FADE_SECONDS = 12.0, 6.0
@@ -41,11 +44,22 @@ def _key_for(name: str) -> str:
     return next((key for key in keys if cast.friend_for_key(key) == name), "")
 
 
+def _between(a: PageGrade, b: PageGrade, u: float, *, figures: float) -> PageGrade:
+    """The light ``u`` of the way from ``a`` to ``b``. ``figures`` steps, so it is given."""
+    def mix(p: float, q: float) -> float:
+        return p + (q - p) * u
+    return PageGrade(night=mix(a.night, b.night),
+                     disc=tuple(round(mix(p, q)) for p, q in zip(a.disc, b.disc)),
+                     sink=mix(a.sink, b.sink), level=mix(a.level, b.level), figures=figures)
+
+
 class Night:
     def __init__(self, engine, cfg) -> None:
         """``cfg`` is the ``[stage]`` table (``StageConfig``)."""
         self._engine, self._cfg = engine, cfg
         self._day = PageGrade(night=1.0, disc=MOON) if cfg.light == "moon" else PageGrade()
+        self._dusk_end = PageGrade(night=1.0, disc=AMBER, sink=1.0, level=DUSK_LEVEL,
+                                   figures=DIM_FIGURES)
         self._combo_since: float | None = None
         self._armed = True            # False until the combo's keys have all come up
         self._reset()
@@ -63,6 +77,7 @@ class Night:
         self._sleeper = None
         self._rose_at = 0.0
         self._said = False
+        self._dawn: tuple[float, PageGrade] | None = None  # when, and from what light
 
     # ------------------------------------------------------ what the stage asks
 
@@ -88,35 +103,33 @@ class Night:
 
     def grade(self, now: float) -> PageGrade:
         if self.phase == "day":
-            return self._day
+            return self._dawning(now)
         u = 1.0
         if self.phase == "dusk":
             through = min(1.0, max(0.0, (now - self._since) / DUSK_SECONDS))
             u = int(through * GRADE_STEPS) / GRADE_STEPS
-        day = self._day
-        return PageGrade(
-            night=day.night + (1.0 - day.night) * u,
-            disc=tuple(round(a + (b - a) * u) for a, b in zip(day.disc, AMBER)),
-            sink=u,
-            level=1.0 + (DUSK_LEVEL - 1.0) * u,
-            figures=1.0 if u < 0.5 else DIM_FIGURES)
+        return _between(self._day, self._dusk_end, u,
+                        figures=self._day.figures if u < 0.5 else DIM_FIGURES)
+
+    def _dawning(self, now: float) -> PageGrade:
+        """The day's light, or on the way up to it just after a new day began."""
+        if self._dawn is None:
+            return self._day
+        began, dark = self._dawn
+        step = int((now - began) * DAWN_STEPS / DAWN_SECONDS + 1e-6)   # 1.4999999 is 1.5
+        if step >= DAWN_STEPS:
+            return self._day
+        u = step / DAWN_STEPS
+        return _between(dark, self._day, u,
+                        figures=dark.figures if u < 0.5 else self._day.figures)
 
     # ------------------------------------------------------------------- keys
 
     def press(self, key: str, now: float) -> bool:
-        """Any key-down, before it is classified. True: acknowledge it and do nothing more."""
+        """A key-down, before it is classified, and again if it was held back after a slap.
+        True: acknowledge it and do nothing more."""
         self._pressed_at = now
-        if self.phase == "dusk":
-            self._make_drowsy(key)
         return self.phase in _ABED
-
-    def _make_drowsy(self, key: str) -> None:
-        """Called again at dusk, a friend that came up by day is sleepy too: it only nods."""
-        friend = self._engine._friend
-        if friend is not None and friend.name == cast.friend_for_key(key):
-            friend.sleepy = True
-            friend._calls, friend._voice_due = False, None
-            friend._hold = DUSK_HOLD
 
     def parent_keys(self, held, now: float) -> None:
         """The keys held down right now, every frame (``goodnight_combo``)."""
@@ -171,7 +184,7 @@ class Night:
 
     def _play(self, dt: float, now: float) -> None:
         if self._pressed_at is not None and now - self._pressed_at < ENGAGED_SECONDS:
-            self._engaged += dt
+            self._engaged += min(dt, MAX_PLAY_STEP)
         limit = self._cfg.wind_down_minutes * 60.0
         if self._due_at is None and limit > 0 and self._engaged >= limit:
             self._due_at = now
@@ -180,7 +193,12 @@ class Night:
         ready = self._dusk_may_begin(now)
         self._notice = self._notice + 1 if ready or self._asked else 0
         if ready and self._notice > NOTICE_FRAMES:
-            self._enter("dusk", now)
+            self._begin_dusk(now)
+
+    def _begin_dusk(self, now: float) -> None:
+        self._enter("dusk", now)
+        if (friend := self._engine.friend_up) is not None:
+            friend.doze(DUSK_HOLD)          # nothing calls out once the sun starts down
 
     def _dusk_may_begin(self, now: float) -> bool:
         engine = self._engine
@@ -194,7 +212,7 @@ class Night:
             return True
         if now - self._due_at < EXIT_WAIT_SECONDS:
             return False
-        came = engine._subject_at
+        came = engine.subject_at
         if self._waits_out is None:
             self._waits_out = came
         return came != self._waits_out and now - came >= DROP_SECONDS
@@ -203,7 +221,6 @@ class Night:
         self._enter("goodnight", now)
         self._engine.take_stage(now)
         self._engine.companions.asleep = True
-        self._engine._presses.reset()              # a key held back by a slap comes too late
 
     def _goodnight(self, now: float) -> None:
         since = now - self._since
@@ -221,18 +238,19 @@ class Night:
 
     def _bring_sleeper(self, now: float) -> None:
         name = self._engine.last_friend or DEFAULT_SLEEPER
-        self._sleeper = self._engine.bring(name, _key_for(name), now, speaks=False, calls=False,
-                                           sleepy=True, met=False)
         # The bank says "night night" for it; its own name must not show as it leaves.
-        self._sleeper._word = None
+        self._sleeper = self._engine.bring(name, _key_for(name), now, speaks=False, calls=False,
+                                           sleepy=True, met=False, word=False)
         self._rose_at = now
 
     def _new_day(self, now: float) -> None:
+        light = self.grade(now)                    # what is on the page: the dawn starts there
         if self._engine.subjects():
             self._engine.take_stage(now)
         self._engine.companions.clear()
         self._engine.companions.asleep = False
         self._reset()
+        self._dawn = (now, light)
 
     # --------------------------------------------------------------- picture
 
