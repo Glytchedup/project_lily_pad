@@ -8,17 +8,17 @@ audio engine on a virtual 60 fps clock, then writes:
                     effects), the sounds that would have played, and the time
                     the screen took to settle after the last press
 
-Scenarios: one:KEY, repeat:KEY, hold:KEY, pair:KEY:KEY (the second 0.7 s after the
-first), mash, tour, idle. KEY is an evdev key name without KEY_ (C, 3, SPACE, ENTER,
-F8, LEFT).
+Scenarios (--help lists them). KEY is an evdev key name without KEY_ (C, 3, SPACE,
+ENTER, F8, LEFT).
 
 --mode picks the classic pond or the stage, whatever the config says. In stage mode the
 JSON also has every cue with its time, who was on the page in each frame and how tall,
-and when the page was first empty again.
+the phase and party at each frame, and when the page was first empty again.
 
     python tools/art/filmstrip.py --out work/strips one:C repeat:C mash tour
     python tools/art/filmstrip.py --out work/legacy --config config.legacy.toml one:C
     python tools/art/filmstrip.py --out work/stage --mode stage one:C pair:C:D mash
+    python tools/art/filmstrip.py --out work/stage --mode stage count:10 party goodnight dawn
 
 It runs headless and offline, and never opens a window.
 """
@@ -48,13 +48,92 @@ _SLAPS = (("D", "F", "G", "C", "V", "R"), ("J", "K", "L", "M", "COMMA", "I"),
           ("SPACE", "B", "N", "H", "G"))
 
 
+#: Every scenario and what it does, for --help.
+SCENARIOS = """scenarios:
+  one:KEY       one press
+  repeat:KEY    five presses, 0.7 s apart
+  hold:KEY      a key held for 3 s
+  pair:A:B      A, then B 0.7 s later
+  mash          three palm slaps
+  tour          C D 3 SPACE G ENTER, 1.6 s apart
+  idle          nobody touches anything
+  count:N       the digit for N, from 1 to 10 (0 is the key for ten)
+  party         stage only: eight friends met quickly, the party they earn, one letter in it
+  goodnight     stage only: the parent combo, dusk, goodnight, black, the night page woken
+  dawn          stage only: goodnight, then the combo again from the woken night page
+"""
+STAGE_ONLY = ("party", "goodnight", "dawn")
+PARTY_FRIENDS = "CDEFGHIJ"          # eight different friends
+PARTY_GAP = 0.6                     # further apart than a new friend can replace the last
+COMBO_STAGGER = 0.2                 # further apart than the keys of a palm slap
+COMBO_SPARE = 0.3                   # how long the combo stays down once its hold is full
+
+
 def _tap(key, at, held=0.12):
     return [(at, key, True), (at + held, key, False)]
 
 
-def script_for(name):
-    """(key events, capture times) for a scenario. Times are seconds after the warm-up."""
+def check_scenario(name):
+    """Raise for a name no mode has, without needing the app."""
+    kind, _, arg = name.partition(":")
+    if kind == "count":
+        if not arg.isdigit() or not 1 <= int(arg) <= 10:
+            raise ValueError(f"count needs a number from 1 to 10: {name}")
+    elif kind not in STAGE_ONLY:
+        script_for(name)
+
+
+def _combo(stage, at):
+    """The parent combo, one key after another, and the moment its hold is full."""
+    keys = stage.goodnight_combo
+    full = at + COMBO_STAGGER * (len(keys) - 1) + stage.goodnight_hold
+    events = [(at + i * COMBO_STAGGER, key, True) for i, key in enumerate(keys)]
+    return events + [(full + COMBO_SPARE, key, False) for key in keys], full
+
+
+def _party_script():
+    events = [e for i, key in enumerate(PARTY_FRIENDS) for e in _tap(key, i * PARTY_GAP)]
+    start = (len(PARTY_FRIENDS) - 1) * PARTY_GAP         # the eighth friend buys it
+    events += _tap("Z", start + 14.0)
+    after = (0.2, 1.2, 2.5, 4.0, 6.0, 8.0, 10.5, 12.5, 14.5, 16.0, 19.0, 23.0)
+    return events, tuple(start + t for t in after)
+
+
+def _evening_script(stage, dawn):
+    """Goodnight from start to the woken night page; with ``dawn``, on into a new day."""
+    from lilypad.stage import night
+
+    events, dusk = _combo(stage, 0.0)                    # dusk begins a few frames later
+    goodnight = dusk + night.DUSK_SECONDS
+    black = goodnight + night.FADE_AT + night.FADE_SECONDS
+    woken = black + 4.0
+    events += _tap("D", dusk + 25.0) + _tap("K", woken)
+    if not dawn:
+        shots = (-0.02, dusk - 0.5, dusk + 0.5, dusk + 20.0, dusk + 26.0, dusk + 45.0, dusk + 59.5,
+                 goodnight + 2.0, goodnight + 8.0, goodnight + 14.0, goodnight + 16.5, black + 1.0,
+                 woken + 0.3, woken + 2.0)
+        return events, shots
+    again, new_day = _combo(stage, woken + 3.0)
+    shots = (woken + 2.0, new_day - 0.1, new_day + 0.2, new_day + 0.8, new_day + 1.5,
+             new_day + 2.2, new_day + 3.2, new_day + 5.0)
+    return events + again, shots
+
+
+def script_for(name, stage=None):
+    """(key events, capture times) for a scenario. Times are seconds after the warm-up.
+
+    ``stage`` is the config's ``[stage]`` table; only the parent's scenarios need it.
+    """
     kind, _, key = name.partition(":")
+    if kind == "party":
+        return _party_script()
+    if kind in ("goodnight", "dawn"):
+        return _evening_script(stage, kind == "dawn")
+    if kind == "count":
+        last = (int(key) - 1) * 0.8                      # when the last one comes up
+        shots = (-0.02, 0.3, last / 2 + 0.3, last + 0.3, last + 2.0, last + 4.2, last + 4.6,
+                 last + 6.5)
+        return _tap(str(int(key) % 10), 0.0), shots
     key = key.upper() or "C"
     if kind == "one":
         return _tap(key, 0.0), (-0.02, 0.05, 0.25, 0.5, 1.0, 2.0, 4.0, 7.0)
@@ -84,9 +163,9 @@ def script_for(name):
     raise ValueError(f"Unknown scenario: {name}")
 
 
-def shots_for(name, staged):
+def shots_for(name, staged, stage=None):
     """Capture times; the stage gets one more, late enough to show the page at rest again."""
-    _, shots = script_for(name)
+    _, shots = script_for(name, stage)
     return (*shots, 8.0) if staged and name.startswith("one:") else shots
 
 
@@ -151,6 +230,7 @@ def stage_frame(eng, size):
     w, h = size
     lip = eng.layout.crest()
     return {
+        "phase": eng.phase, "party": eng.party,
         "friend": eng.friend, "daisies": len(eng.daisies),
         "subjects": [{"name": who, "height": round(box.h / h, 3), "centre_x": round(box.centerx / w, 3),
                       "top": round(box.top / h, 3), "visible": round(max(0, min(box.bottom, lip) - box.top) / h, 3)}
@@ -159,18 +239,23 @@ def stage_frame(eng, size):
 
 
 def run_scenario(pygame, np, app, cfg, name, size, out, root):
+    from lilypad.audio.tracks import BeatClock
     from lilypad.effects.engine import EffectEngine
     from lilypad.input.base import KeyEvent
     from lilypad.input.mapper import KeyMapper
     from lilypad.stage import runtime
 
     staged = runtime.is_stage(cfg)
-    events, shots = script_for(name)[0], shots_for(name, staged)
+    events, shots = script_for(name, cfg.stage)[0], shots_for(name, staged, cfg.stage)
     cues, shown, emptied = [], [], None
+    party = None
     sounds = []
     surface = pygame.display.get_surface()
     surface.fill((0, 0, 0))
     if staged:
+        # The mixer plays in real time and this clock does not: let the beats run on the
+        # frames alone, or two runs would dance differently.
+        BeatClock.resync = lambda self, position: None
         eng = runtime.build_engine(size, cfg, root=root, rng=random.Random(SEED))
         audio = runtime.build_audio(cfg)
         runtime.connect(eng, audio)
@@ -227,10 +312,14 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
             audio.set_idle(eng.attract is not None)
         audio.tick(now)
         if audio.consume_party_started():
+            nonlocal party
+            party = {"t": round(now - WARMUP, 3), "beat_clock": False, "ended": None}
             eng.start_party(now, audio.beat_clock)
         elif eng.party and not audio.party_active:
+            party["ended"] = round(now - WARMUP, 3)
             eng.end_party(now)
         elif eng.party and audio.beat_clock is not None and eng.beat_clock is not audio.beat_clock:
+            party["beat_clock"] = True              # the track, and its clock, start later
             eng.set_party_clock(audio.beat_clock)
         if cfg.music.party_show:
             eng.update(1 / FPS, now)
@@ -314,7 +403,7 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
         "sounds": [dict(s, t=round(s["t"] - WARMUP, 3)) for s in sounds if s["t"] >= WARMUP - 0.05],
     }
     if staged:
-        report.update(mode="stage", cues=cues, friends_shown=shown,
+        report.update(mode="stage", cues=cues, friends_shown=shown, party_started=party,
                       page_empty_seconds_after_last_press=None if emptied is None else round(emptied, 2))
     stem = name.replace(":", "-")
     (out / (stem + ".json")).write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -345,6 +434,9 @@ def sheet(pygame, frames, size, path, report):
         held = "+".join(frame["keys_down"][:4]) or "-"
         text = (f"t={frame['t']:+.2f}s  held {held}  moving {frame['motion_pct']:g}%  "
                 f"new {frame['new_pct']:g}%  luma {frame['luma_mean']:g}")
+        if "stage" in frame:
+            phase = "party" if frame["stage"]["party"] else frame["stage"]["phase"]
+            text = f"t={frame['t']:+.2f}s  {phase}  held {held}  luma {frame['luma_mean']:g}"
         board.blit(font.render(text, True, (232, 232, 236)), (x + 6, y + thumb[1] + 9))
     pygame.image.save(board, path)
 
@@ -372,6 +464,9 @@ def run(args):
     except (AttributeError, TypeError):
         pass
     size = tuple(map(int, args.size.split("x")))
+    if not runtime.is_stage(cfg):
+        if wanted := [n for n in args.scenario if n.partition(":")[0] in STAGE_ONLY]:
+            raise SystemExit(f"{', '.join(wanted)}: stage only; add --mode stage")
     random.seed(SEED)
     pygame.init()
     try:
@@ -397,8 +492,9 @@ def run(args):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("scenario", nargs="+", help="one:KEY repeat:KEY hold:KEY pair:KEY:KEY mash tour idle")
+    p = argparse.ArgumentParser(description=__doc__, epilog=SCENARIOS,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("scenario", nargs="+", help="see the list of scenarios below")
     p.add_argument("--src", type=Path, default=ROOT / "src")
     p.add_argument("--config", type=Path)
     p.add_argument("--mode", choices=("classic", "stage"), help="instead of the config's own")
@@ -408,15 +504,18 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = p.parse_args(argv)
     for name in args.scenario:
-        script_for(name)
+        check_scenario(name)
     if args._worker:
         run(args)
     else:
         args.out = args.out.resolve()
         env = dict(os.environ, PYTHONHASHSEED="0", PYGAME_HIDE_SUPPORT_PROMPT="1")
         rest = [a for a in argv if a != "--out" and Path(a).resolve() != args.out]
-        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--_worker", "--out", str(args.out), *rest],
-                       env=env, check=True)
+        worker = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--_worker", "--out", str(args.out), *rest],
+            env=env)
+        if worker.returncode:
+            raise SystemExit(worker.returncode)
 
 
 if __name__ == "__main__":

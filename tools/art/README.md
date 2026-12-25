@@ -72,3 +72,84 @@ python tools/art/card_preview.py --show typical --seconds 8
 ```
 
 Each session is written as `<session>.png`. `--film` adds `<session>_film.png`, twelve frames of the entrance drawn by the app's own staging code. `--show` plays the real exit card in a window for `--seconds`. `--art painted|traced|drawn` picks the animal art, and `--art-dir` points at another asset root for the backdrop and fonts.
+
+## Film strips
+
+`filmstrip.py` feeds timed key events through the app's own mapper, engine and audio engine on a virtual 60 fps clock, so a change can be seen frame by frame. The stage is built and stepped through `lilypad.stage.runtime`, as the app does it. It runs headless and offline, and needs pygame and NumPy.
+
+```powershell
+python tools/art/filmstrip.py --out work/strips one:C repeat:C mash tour
+python tools/art/filmstrip.py --out work/stage --mode stage one:C pair:C:D mash
+python tools/art/filmstrip.py --out work/stage --mode stage count:10 party goodnight dawn
+python tools/art/filmstrip.py --out work/legacy --config config.legacy.toml one:C
+```
+
+| Scenario | What happens | Mode |
+|---|---|---|
+| `one:KEY` | one press | both |
+| `repeat:KEY` | five presses, 0.7 s apart | both |
+| `hold:KEY` | a key held for 3 s | both |
+| `pair:A:B` | A, then B 0.7 s later | both |
+| `mash` | three palm slaps | both |
+| `tour` | `C D 3 SPACE G ENTER`, 1.6 s apart | both |
+| `idle` | nobody touches anything | both |
+| `count:N` | the digit for N, from 1 to 10 (`0` is the key for ten) | both |
+| `party` | eight friends met quickly, so the audio engine starts a party by its animals rule; shots of the line, the turns and a letter key | stage |
+| `goodnight` | the parent combo held, dusk with one friend called, goodnight, the fade, black, then a key that wakes the night page | stage |
+| `dawn` | goodnight, then the combo again from the woken night page, through the dawn | stage |
+
+`python tools/art/filmstrip.py --help` lists them too. A key is its evdev name without `KEY_` (`C`, `3`, `SPACE`, `F8`). `--mode classic|stage` overrides the mode in the config, `--config` picks the config (default: `config.toml`), `--size` sets the frame size (default `1280x720`), `--out` the folder (default `work/strips`) and `--src` the source tree to run.
+
+Each scenario writes `<scenario>.png`, a contact sheet, and `<scenario>.json`, with per-frame motion and brightness, the sounds that would have played and the time the screen took to settle; colons in the name become hyphens. In stage mode the JSON also has every cue, the phase, the party and who was on the page at each shot, when a party started and when the page was empty again.
+
+The `party` strip plays whatever track the config picks, a file in `music/` first, so strips from two machines can dance differently. Its beats run on the virtual clock, not on the mixer.
+
+To check that a change leaves the classic app alone, film it with `--mode classic` and with `--config config.legacy.toml` before the change and again after it, then compare each pair of folders file by file.
+
+## Stills
+
+`capture.py` renders engine scenarios and sprite boards to PNGs in a headless process. With no choice it renders every classic scenario; `--scenario NAME` (repeatable) picks some of `walk`, `hop`, `crossing`, `peekaboo`, `fireworks`, `party`, `count`, `letters` and `eyes`, `--strip ANIMAL` a pose board, `--pip` the frog, and `--all` every classic scenario, the frog and every board.
+
+`--stage` writes stills of the stage, built and stepped through `lilypad.stage.runtime`: `stage-<light>-<moment>.png` for the lights `day` and `moon` (`stage.light`) and the moments `rest`, `friend`, `peek`, `ducklings`, `party`, `mid-dusk`, `goodnight` and `night` (the woken night page). `--all` leaves them out.
+
+```powershell
+python tools/art/capture.py --all --out work/capture
+python tools/art/capture.py --stage --out work/capture-stage
+```
+
+`--size` is `1920x1080` (default) or `1280x720`, `--out` defaults to `work/capture`, `--config` and `--src` pick the config and source tree, and `--art-dir`, `--world-override` and `--pip-override` try other art (the last two on the classic scenarios).
+
+## Bench
+
+`python -m lilypad.bench` replays a scene on a fixed-step clock and prints frame times and memory as JSON. The config's mode decides which scenes it has, and `--mode classic|stage` overrides it.
+
+| Mode | `--scenario` | What it replays |
+|---|---|---|
+| classic | `heavy` (default), `party`, `parade`, `idle` | the pond |
+| stage | `busy` (default) | new friends, peekaboo repeats, palm slaps of six keys, ten ducklings, Space and arrows, every 20 s |
+| stage | `party` | friends met, then a party with no beat clock |
+| stage | `evening` | the parent combo, 60 s of dusk, goodnight and the fade to black |
+
+```powershell
+python -m lilypad.bench --mode classic --scenario heavy
+python -m lilypad.bench --mode stage --scenario evening --json work/bench-evening.json
+```
+
+`--seconds` (default 20) is the length of game time measured; `evening` has its own length, about 80 s. `--size`, `--config` and `--json` set the frame size, config and report file, and `--display` uses a real screen (and, for the stage, real sound). A stage report adds the maximum frame time, `phase_frame_ms` by phase (`fade` is the six-second fade) and `picture_bytes`, the pictures the stage holds. Its lights go to the mock keyboard.
+
+## Pack the stage kit
+
+`stage_pack.py` packs the painted cast again at about twice the size into `src/lilypad/assets/stage`, from the same registered masters as the painted kit. `HEIGHTS` sets the exceptions to the standard 700 px canvas (giraffe 900, brachiosaurus 800, Pip 480), and no master is upscaled.
+
+```powershell
+python tools/art/stage_pack.py
+python tools/art/stage_pack.py --masters work/stage2/spliced --root src/lilypad/assets/stage --sheets work/prod/sheets
+```
+
+Those are the default paths. `--sheets` holds the pose sheets for creatures repainted after the masters were saved. Rerunning writes the same bytes.
+
+`stage_page.py` packs the page: the day and night plates, the grassy bank, three daisies and the duckling, from masters in the git-ignored `work/toddler/`. It writes the manifest's `[page]` and `[props]` tables and their CREDITS rows, places the bank's lip, and writes the same bytes each time it is rerun.
+
+```powershell
+python tools/art/stage_page.py --src work/toddler --root src/lilypad/assets/stage
+```

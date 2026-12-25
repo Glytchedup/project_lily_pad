@@ -72,3 +72,14 @@ def test_src_subprocess_loads_requested_checkout(tmp_path):
         assert im.size == (17,8)
         assert im.getpixel((0,0))[:3] == (255,255,255)
         assert im.getpixel((2,3))[:3] == (36,47,59)
+
+
+def test_stage_stills_cover_both_lights_and_the_classic_scenes_stay_out(tmp_path):
+    out = tmp_path/"stills"
+    capture.main(["--stage", "--size", "1280x720", "--out", str(out)])
+    moments = ("rest", "friend", "peek", "ducklings", "party", "mid-dusk", "goodnight", "night")
+    assert sorted(p.name for p in out.rglob("*.png")) == sorted(
+        f"stage-{light}-{moment}.png" for light in ("day", "moon") for moment in moments)
+    for light in ("day", "moon"):
+        stills = [(out/f"stage-{light}-{moment}.png").read_bytes() for moment in moments[:6]]
+        assert len(set(stills)) == len(stills)

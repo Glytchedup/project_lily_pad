@@ -1,4 +1,9 @@
-"""Measure the renderer, including input, spawns and display.flip(), on a fixed-step replay."""
+"""Measure the renderer, including input, spawns and display.flip(), on a fixed-step replay.
+
+The classic scenes replay the pond (``heavy``, ``party``, ``parade``, ``idle``). With
+``--mode stage``, or a config that says stage, the stage is built through ``stage.runtime`` as
+the app builds it, and replays ``busy``, ``party`` or ``evening``.
+"""
 
 from __future__ import annotations
 
@@ -35,6 +40,19 @@ _SCRIPTS = {
     "parade": (0, ()),
     "idle": (0, ()),
 }
+_STAGE_SCENES = ("busy", "party", "evening")
+
+_BUSY_LOOP = 20.0             # seconds; the busy scene then starts again
+_SLAP_KEYS = ("D", "F", "G", "C", "V", "R")
+#: (seconds into the loop, key): new friends, peekaboo repeats, ten ducklings, Space and arrows.
+_BUSY_TAPS = ((0.0, "C"), (1.0, "G"), (4.5, "G"), (6.0, _SLAP_KEYS), (7.0, "F9"),
+              (8.0, "SPACE"), (8.6, "LEFT"), (9.2, "RIGHT"), (10.0, "0"), (12.0, "UP"),
+              (13.0, "DOWN"), (18.5, "E"), (19.2, "F11"))
+_PARTY_FRIENDS = "CDEFGHIJ"   # met before the party, this far apart
+_MEET_GAP = 0.6
+_PARTY_LEAD = 6.0             # seconds before the party starts; not measured
+_EVENING_LEAD = 1.0           # the parent's combo comes after this long; not measured
+_STAGGER = 0.2                # further apart than the keys of a palm slap
 
 
 def _size(value: str) -> tuple[int, int]:
@@ -203,11 +221,158 @@ def _measure(engine: EffectEngine, screen: pygame.Surface, scenario: str,
     }
 
 
+def _tapped(at: float, key: str, held: float = 0.1) -> list:
+    return [(at, key, True), (at + held, key, False)]
+
+
+def _stage_script(scenario: str, seconds: float, cfg: Config):
+    """``(key events, measured from, ends at)``, in seconds of game time."""
+    from .stage import night
+
+    events = []
+    if scenario == "busy":
+        for loop in range(math.ceil(seconds / _BUSY_LOOP)):
+            for at, keys in _BUSY_TAPS:
+                for i, key in enumerate([keys] if isinstance(keys, str) else keys):
+                    events += _tapped(loop * _BUSY_LOOP + at + i * 0.006, key)
+        start, end = 0.0, seconds
+    elif scenario == "party":
+        for i, key in enumerate(_PARTY_FRIENDS):
+            events += _tapped(i * _MEET_GAP, key)
+        start, end = _PARTY_LEAD, _PARTY_LEAD + seconds
+    else:
+        combo = cfg.stage.goodnight_combo
+        full = _EVENING_LEAD + _STAGGER * (len(combo) - 1) + cfg.stage.goodnight_hold
+        for i, key in enumerate(combo):
+            events += [(_EVENING_LEAD + i * _STAGGER, key, True), (full + 0.3, key, False)]
+        events += _tapped(0.0, "C") + _tapped(full + night.DUSK_SECONDS / 2, "D")
+        start = _EVENING_LEAD
+        end = full + night.DUSK_SECONDS + night.FADE_AT + night.FADE_SECONDS + 1.0
+    return sorted(events), start, end
+
+
+def _spread(frame_ms: list[float]) -> dict:
+    ordered = sorted(frame_ms)
+    ranks = {f"p{p}": ordered[math.ceil(p / 100 * len(ordered)) - 1] for p in (50, 95, 99)}
+    return {**ranks, "max": ordered[-1]}
+
+
+def _measure_stage(engine, audio, lighting, screen: pygame.Surface, scenario: str,
+                   seconds: float, cfg: Config) -> dict:
+    """The stage's side of the main loop, step for step, on a fixed-step clock."""
+    from .stage import night, runtime
+
+    fps = cfg.display.fps
+    dt = 1 / fps
+    mapper = KeyMapper(chord_window=cfg.effects.chord_window)
+    events, measured_from, ends = _stage_script(scenario, seconds, cfg)
+    first, frames = round(measured_from * fps), math.ceil(ends * fps)
+    held, costs, phases, spawns, frame_starts = set(), [], {}, [], []
+    phase, phase_since, due = "day", 0.0, 0
+    start = time.perf_counter()
+
+    def shown(name, now):
+        spawns.append((frame, name, time.perf_counter() - start))
+
+    def handle(action, now):
+        audio.on_action(action)
+        engine.spawn(action, now)
+        runtime.after_spawn(engine, audio, lighting, now)
+
+    engine.on_animal = shown
+    for frame in range(frames):
+        began = time.perf_counter()
+        if any(event.type == pygame.QUIT for event in pygame.event.get()):
+            raise SystemExit("benchmark interrupted by display close")
+        now = frame / fps
+        if frame == first:
+            counted_from = began
+            if scenario == "party":
+                engine.start_party(now)
+        while due < len(events) and events[due][0] <= now:
+            _, key, pressed = events[due]
+            due += 1
+            (held.add if pressed else held.discard)(key)
+            if pressed:
+                woke = engine.wake(now)
+                engine.attract_key(key)
+                lighting.key_pressed(key, now)
+            for action in mapper.feed(KeyEvent(key, pressed, now)):
+                handle(action, now)
+            if pressed:
+                if woke:
+                    audio.narrate("lily_hi", now)
+                audio.notify_activity(now)
+        for action in mapper.poll_holds(now):
+            handle(action, now)
+        runtime.before_update(engine, audio, held, now)
+        audio.tick(now)
+        engine.update(dt, now)
+        runtime.after_update(engine, audio, lighting, now)
+        lighting.set_sleep(engine.asleep)
+        engine.draw(screen)
+        pygame.display.flip()
+        lighting.tick(now)
+        cost = time.perf_counter() - began
+        engine.note_frame_time(cost)
+        frame_starts.append(began - start)
+        costs.append(cost * 1000)
+        if engine.phase != phase:
+            phase, phase_since = engine.phase, now
+        if frame >= first:
+            fading = phase == "goodnight" and now - phase_since > night.FADE_AT
+            phases.setdefault("fade" if fading else phase, []).append(cost * 1000)
+        delay = began + dt - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+    elapsed = time.perf_counter() - counted_from
+
+    windows = _spawn_windows(spawns, frame_starts, costs)
+    measured = frames - first
+    held_bytes = engine.art.held()
+    return {
+        "mode": "stage", "scenario": scenario, "seed": SEED, "size": list(screen.get_size()),
+        "driver": pygame.display.get_driver(), "seconds": measured / fps,
+        "frames": measured, "spawn_tail_frames": 0,
+        "target_fps": fps, "wall_seconds": elapsed,
+        "achieved_fps": measured / elapsed, "min_scale": None,
+        "frame_ms": _spread(costs[first:]),
+        "phase_frame_ms": {name: _spread(ms) for name, ms in phases.items()},
+        "animal_spawns": windows,
+        "worst_spawn_frame_ms": max((w["worst_ms"] for w in windows), default=None),
+        "sprite_cache_bytes": _sprite_cache_bytes(), "peak_rss_bytes": _peak_rss_bytes(),
+        "peak_additional_parade_sprite_bytes": 0,
+        "picture_bytes": held_bytes, "picture_bytes_total": sum(held_bytes.values()),
+    }
+
+
+def _run_stage(screen: pygame.Surface, scenario: str, seconds: float, cfg: Config, *,
+               root: Path, kiosk: bool) -> dict:
+    """Build the stage as the app does (lights on the mock keyboard) and measure it."""
+    from .lighting import make_backend
+    from .stage import runtime
+
+    engine = runtime.build_engine(screen.get_size(), cfg, root=root, rng=random.Random(SEED))
+    lighting = runtime.build_lighting(make_backend("mock"), cfg)
+    audio = runtime.build_audio(cfg, kiosk=kiosk)
+    runtime.connect(engine, audio)
+    try:
+        return _measure_stage(engine, audio, lighting, screen, scenario, seconds, cfg)
+    finally:
+        lighting.close()
+        audio.close()
+        engine.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=_SCRIPTS, default="heavy")
+    parser.add_argument("--mode", choices=("classic", "stage"), help="instead of the config's own")
+    parser.add_argument("--scenario", choices=tuple(dict.fromkeys((*_SCRIPTS, *_STAGE_SCENES))),
+                        help="classic: heavy (default), party, parade, idle. "
+                             "stage: busy (default), party, evening")
     parser.add_argument("--seconds", type=float, default=20,
-                        help="seconds of game time at the configured frame rate")
+                        help="seconds of game time at the configured frame rate; "
+                             "the stage's evening has its own length")
     parser.add_argument("--size", type=_size, default=(1920, 1080))
     parser.add_argument("--config", type=Path, help="path to config.toml")
     parser.add_argument("--json", type=Path, help="write the report here (default: stdout)")
@@ -221,6 +386,11 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load(config_path)
     if cfg.display.fps < 1:
         parser.error("display.fps must be positive")
+    staged = (args.mode or cfg.experience.mode) == "stage"
+    scenario = args.scenario or ("busy" if staged else "heavy")
+    if scenario not in (_STAGE_SCENES if staged else _SCRIPTS):
+        parser.error(f"--scenario {scenario} is not a {'stage' if staged else 'classic'} scene; "
+                     f"add --mode {'classic' if staged else 'stage'}")
 
     driver = os.environ.get("SDL_VIDEODRIVER")
     kiosk = args.display and (_default_mode() == "kiosk" or driver == "kmsdrm")
@@ -230,6 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["SDL_VIDEODRIVER"] = "kmsdrm"
     elif driver in ("dummy", "offscreen"):
         del os.environ["SDL_VIDEODRIVER"]
+    if staged and not args.display:
+        os.environ["SDL_AUDIODRIVER"] = "dummy"      # the stage's sound runs, silently
     try:
         pygame.display.init()
         pygame.font.init()
@@ -242,17 +414,22 @@ def main(argv: list[str] | None = None) -> int:
         root = asset_root(kiosk=kiosk)
         animal_art.set_art_mode(cfg.effects.animal_art, root=root)
         critter.set_pip_art(cfg.effects.pip_art, root=root)
-        letters.set_letter_art(cfg.effects.animal_art, root=root)
-        letters.set_eye_art(cfg.effects.animal_art, root=root)
-        set_fx_style(cfg.effects.fx_style, root=root)
-        animals.prewarm(h, screen_width=w, max_sprite_width=cfg.effects.max_sprite_width,
-                       layout=layout_for(cfg.scene.world))
-        engine = EffectEngine.from_config((w, h), cfg, root=root, rng=random.Random(SEED), lily_seed=SEED)
-        try:
-            report = _measure(engine, screen, args.scenario, args.seconds, cfg)
-        finally:
-            engine.close()
-        report["reflection_cache_bytes"] = engine.reflections.bytes_used
+        if staged:
+            report = _run_stage(screen, scenario, args.seconds, cfg, root=root, kiosk=kiosk)
+            report["reflection_cache_bytes"] = 0
+        else:
+            letters.set_letter_art(cfg.effects.animal_art, root=root)
+            letters.set_eye_art(cfg.effects.animal_art, root=root)
+            set_fx_style(cfg.effects.fx_style, root=root)
+            animals.prewarm(h, screen_width=w, max_sprite_width=cfg.effects.max_sprite_width,
+                            layout=layout_for(cfg.scene.world))
+            engine = EffectEngine.from_config((w, h), cfg, root=root, rng=random.Random(SEED),
+                                              lily_seed=SEED)
+            try:
+                report = _measure(engine, screen, scenario, args.seconds, cfg)
+            finally:
+                engine.close()
+            report["reflection_cache_bytes"] = engine.reflections.bytes_used
         report["config"] = str(config_path) if config_path else None
     finally:
         pygame.quit()
