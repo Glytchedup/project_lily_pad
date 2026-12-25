@@ -6,7 +6,7 @@
 | `alligator/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `alligator/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `bear/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `bear/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `bear/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; far eyelid painted by `tools/art/stage_eyes.py` |
 | `bear/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `brachiosaurus/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `brachiosaurus/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
@@ -36,7 +36,7 @@
 | `koala/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `koala/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `lion/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `lion/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `lion/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; far eyelid painted by `tools/art/stage_eyes.py` |
 | `lion/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `monkey/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `monkey/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |

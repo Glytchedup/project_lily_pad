@@ -10,7 +10,7 @@ kept). Each box below bounds
 the whole canvas, margins included, and no master is upscaled. Rerunning writes the same bytes.
 
 A creature repainted after the masters were saved (``REPAINTED``) is first rebuilt from its pose sheet with
-``stage_build``, in a temporary directory.
+``stage_build``, in a temporary directory. ``stage_eyes`` shuts the far eye where the painted blink left it open.
 """
 
 import argparse
@@ -25,6 +25,7 @@ from PIL import Image
 import pack
 import splice
 import stage_build as sb
+import stage_eyes
 
 REPO = Path(__file__).resolve().parents[2]
 PAINTED = REPO / "src/lilypad/assets/painted"
@@ -59,7 +60,13 @@ def pack_one(name, painted, masters, root):
     poses = PIP_POSES if name == "pip" else ("idle", "blink", "step")[:len(painted["frames"])]
     panels = [masters / name / f"item{i}.png" for i in range(len(poses))]
     saved = pack.scale_canvas, splice.register
-    pack.scale_canvas, splice.register = margin_canvas, sb._register
+
+    def canvas(*args, **kwargs):
+        frames = margin_canvas(*args, **kwargs)
+        frames[1] = stage_eyes.shut_far_eye(name, frames[1])
+        return frames
+
+    pack.scale_canvas, splice.register = canvas, sb._register
     sb.FALLBACK["offset"] = sb.base_offset if gait in ("walk", "pip") else sb.centroid_offset
     try:
         return pack.pack(name, panels, gait=gait, root=root, eye=painted["eye_at"],
@@ -73,6 +80,10 @@ def credit_rows(files, current=""):
     lines = (PAINTED / "CREDITS.md").read_text(encoding="utf-8").splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith("| `"))
     rows = {line.split("`")[1]: line for line in lines[first:] if line.startswith("| `")}
+    for name in stage_eyes.FAR_EYES:
+        file = f"{name}/blink.webp"
+        if file in rows:
+            rows[file] = rows[file].removesuffix(" |") + "; far eyelid painted by `tools/art/stage_eyes.py` |"
     head = ["# Stage art credits", "", *lines[first - 2:first]]
     others = [line for line in current.splitlines() if line.startswith("| `") and line.split("`")[1] not in files]
     return "\n".join(head + [rows[file] for file in files] + others) + "\n"
