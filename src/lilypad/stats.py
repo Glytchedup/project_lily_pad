@@ -12,13 +12,47 @@ to the same run; a longer silence ends the run and the silence itself is not
 counted as play. ``time_played`` is the total length of all runs and
 ``longest_streak`` is the length of the longest single run. A party is earned
 play throughout the fanfare and track, including time spent just watching.
+
+Timeline. The card also draws *when* the play happened, so the same ticks feed
+a small histogram laid out along **played time** (silences are squeezed out:
+no wall clock is trusted, and a kiosk left on for days would otherwise be one
+long empty line). Everything is bounded: the histogram has at most
+``MAX_BUCKETS`` buckets and doubles its bucket width when it fills, and the
+lists of breaks and parties are capped, so a week of uptime costs the same
+few kilobytes as an afternoon.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 GAP_SECONDS = 60.0
+
+BUCKET_SECONDS = 5.0      # starting width of one histogram bucket (played time)
+MAX_BUCKETS = 1024        # when full, neighbours merge and the width doubles
+MAX_BREAKS = 256          # "wandered off" marks kept (the oldest go first)
+MAX_PARTIES = 256         # party spans kept (the oldest go first)
+
+
+@dataclass(frozen=True)
+class PlayTimeline:
+    """The session laid out along played time, ready to draw.
+
+    Positions are fractions of ``total`` in ``0..1``. ``presses`` has exactly
+    the number of bins asked for. A session with no measurable play
+    (``total == 0``) has all-zero bins and no marks.
+    """
+
+    total: float                                  # seconds on the axis (== time_played)
+    presses: tuple[float, ...]                    # child inputs per bin
+    breaks: tuple[float, ...]                     # where a silence over the gap was squeezed out
+    parties: tuple[tuple[float, float], ...]      # (start, end) of each earned party
+    longest: tuple[float, float] | None           # (start, end) of the longest streak
+
+    @property
+    def peak(self) -> float:
+        return max(self.presses, default=0.0)
 
 # Actions that end something rather than start it. A hold or a mash that is
 # *released* (or times out) proves nothing about the child being there.
@@ -38,25 +72,61 @@ class PlayStats:
         self._played = 0.0                    # closed runs plus the open one
         self._closed = 0.0                    # total of runs already closed
         self._longest = 0.0
+        self._longest_at = 0.0                # played offset where that run began
+        self._presses = 0
+        self._letter_counts: dict[str, int] = {}
+        self._bucket_w = BUCKET_SECONDS
+        self._buckets: list[int] = []         # presses per bucket of played time
+        self._breaks: list[float] = []        # played offsets of squeezed-out silences
+        self._party_spans: list[list[float]] = []   # [start, end] in played time
 
     # ----------------------------------------------------------------- feed
 
-    def _tick(self, t: float, *, continuous: bool = False) -> None:
+    def _tick(self, t: float, *, continuous: bool = False) -> float | None:
+        """Advance the activity model; return this tick's played-time offset
+        (``None`` for a time that cannot be used)."""
         if not isinstance(t, (int, float)) or not math.isfinite(t):
-            return
+            return None
         if self._last is None:
             self._last = self._run_start = t
-            return
+            return 0.0
+        raw = t
         if t < self._last:
             t = self._last                     # a clock never runs backwards
         if not continuous and t - self._last > self.gap:
             self._closed += self._last - self._run_start
-            self._run_start = t
+            self._run_start = raw = t
+            self._note_break(self._closed)
         self._last = t
         run = t - self._run_start
         self._played = self._closed + run
         if run > self._longest:
             self._longest = run
+            self._longest_at = self._closed
+        # A party is credited ahead of time, so a press during it arrives
+        # "early": place it where it really happened, not at the party's end.
+        return self._closed + min(run, max(0.0, raw - self._run_start))
+
+    def _note_break(self, offset: float) -> None:
+        if offset <= 0.0 or (self._breaks and self._breaks[-1] >= offset):
+            return                             # a lone press leaves no run to split
+        self._breaks.append(offset)
+        if len(self._breaks) > MAX_BREAKS:
+            del self._breaks[0]
+
+    def _note_press(self, offset: float | None) -> None:
+        if offset is None:
+            return
+        self._presses += 1
+        index = int(offset // self._bucket_w)
+        while index >= MAX_BUCKETS:            # full: halve the resolution
+            merged = [sum(self._buckets[i:i + 2]) for i in range(0, len(self._buckets), 2)]
+            self._buckets = merged
+            self._bucket_w *= 2.0
+            index = int(offset // self._bucket_w)
+        if index >= len(self._buckets):
+            self._buckets.extend([0] * (index + 1 - len(self._buckets)))
+        self._buckets[index] += 1
 
     def on_action(self, action, t: float) -> None:
         """Feed a mapper ``Action`` (or anything with ``kind`` / ``letter``)."""
@@ -69,23 +139,28 @@ class PlayStats:
             letter = str(getattr(action, "letter", "") or "").upper()
             if len(letter) == 1 and "A" <= letter <= "Z":
                 self._letters.add(letter)
-        self._tick(t)
+                self._letter_counts[letter] = self._letter_counts.get(letter, 0) + 1
+        self._note_press(self._tick(t))
 
     def on_animal(self, name: str, t: float) -> None:
         """An animal was summoned (any gait, any key, including F-key dinosaurs)."""
         self._counts[name] = self._counts.get(name, 0) + 1
-        self._tick(t)
+        self._tick(t)                          # the key that summoned it is the press
 
     def on_party(self, t: float, seconds: float = 0.0) -> None:
         """Credit the party once and count the full known playback interval."""
         self._parties += 1
-        self._tick(t)
+        if self._tick(t) is not None:
+            self._party_spans.append([self._played, self._played])
+            if len(self._party_spans) > MAX_PARTIES:
+                del self._party_spans[0]
         if seconds > 0 and math.isfinite(seconds) and isinstance(t, (int, float)):
             self.party_playing(t + seconds)
 
     def party_playing(self, t: float) -> None:
         """Extend a streamed party through the time actually watched so far."""
-        self._tick(t, continuous=True)
+        if self._tick(t, continuous=True) is not None and self._party_spans:
+            self._party_spans[-1][1] = max(self._party_spans[-1][1], self._played)
 
     # --------------------------------------------------------------- results
 
@@ -124,3 +199,50 @@ class PlayStats:
     @property
     def parties(self) -> int:
         return self._parties
+
+    @property
+    def presses(self) -> int:
+        """Child inputs counted: keys pressed, holds and mashes started."""
+        return self._presses
+
+    @property
+    def letter_counts(self) -> dict[str, int]:
+        """How many times each letter key was pressed (first-pressed order)."""
+        return dict(self._letter_counts)
+
+    def timeline(self, bins: int = 48) -> PlayTimeline:
+        """Resample the session into ``bins`` equal slices of played time."""
+        bins = max(1, int(bins))
+        total = self._played
+        if not total > 0.0:
+            return PlayTimeline(0.0, (0.0,) * bins, (), (), None)
+        out = [0.0] * bins
+        width, last = self._bucket_w, bins - 1
+        for index, count in enumerate(self._buckets):
+            if not count:
+                continue
+            lo = min(index * width, total)
+            hi = min(lo + width, total)
+            if hi <= lo:                       # presses on the very last instant
+                out[min(last, int(lo / total * bins))] += count
+                continue
+            first = min(last, int(lo / total * bins))
+            final = min(last, int(math.nextafter(hi, lo) / total * bins))
+            for b in range(first, final + 1):
+                overlap = min(hi, (b + 1) * total / bins) - max(lo, b * total / bins)
+                if overlap > 0.0:
+                    out[b] += count * overlap / (hi - lo)
+
+        def frac(offset: float) -> float:
+            return min(1.0, max(0.0, offset / total))
+
+        longest = None
+        if self._longest > 0.0:
+            longest = (frac(self._longest_at), frac(self._longest_at + self._longest))
+        return PlayTimeline(
+            total=total,
+            presses=tuple(out),
+            breaks=tuple(frac(b) for b in self._breaks if 0.0 < b < total),
+            parties=tuple((frac(a), frac(b)) for a, b in self._party_spans),
+            longest=longest,
+        )
