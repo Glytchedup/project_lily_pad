@@ -1,0 +1,10 @@
+# Typefaces for the parent-facing "today's play" card. Paths are relative to this file.
+# Every role is optional: a missing role or file falls back to pygame's built-in font.
+schema = 1
+
+[faces]
+display = "Fraunces-Black.ttf"                       # hero figures and the title
+heading = "Fraunces-SemiBold.ttf"                    # sentences set in the storybook face
+text = "AtkinsonHyperlegibleNext-Regular.ttf"        # captions
+medium = "AtkinsonHyperlegibleNext-SemiBold.ttf"     # small capital labels
+strong = "AtkinsonHyperlegibleNext-Bold.ttf"         # figures inside the charts
