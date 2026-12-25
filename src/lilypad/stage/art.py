@@ -43,7 +43,9 @@ DAISY_STEPS = (0.35, 0.70, 1.0)
 DUCKLING_HEIGHTS = (0.17, 0.14)          # up to five of them, and more than five
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
-_TONES_KEPT = 12
+#: Bytes of dimmed copies kept: about nine friends, or every small picture there is. A count
+#: would not do: a row of daisies is nothing, a friend is two megabytes.
+_TONES_BYTES = 24_000_000
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,10 @@ def _cut(image: pygame.Surface, rect: pygame.Rect) -> pygame.Surface:
     return image.subsurface(rect).copy()
 
 
+def _size(image: pygame.Surface) -> int:
+    return image.get_width() * image.get_height() * 4
+
+
 def _ink(image: pygame.Surface) -> pygame.Rect:
     rect = image.get_bounding_rect()
     return rect if rect.w and rect.h else image.get_rect()
@@ -208,6 +214,7 @@ class StageArt:
         self.layout = layout
         self._root = Path(root)
         self._tones: OrderedDict[tuple[int, int], tuple[pygame.Surface, pygame.Surface]] = OrderedDict()
+        self._toned = 0
         self._stage_dir = self._root / "stage"
         self._painted_dir = self._root / "painted"
         self._stage = _manifest(self._stage_dir)
@@ -370,8 +377,8 @@ class StageArt:
         self.page.blit(self.bank, (0, self.bank_top))
 
     def tone(self, image: pygame.Surface, level: float) -> pygame.Surface:
-        """``image`` at ``level`` brightness. Copies are made on first use and only the last few
-        are kept, so ask for one fixed level, not for a fade."""
+        """``image`` at ``level`` brightness. Copies are made on first use and only the most
+        recently used are kept, so ask for one fixed level, not for a fade."""
         step = round(min(1.0, max(0.0, level)) * 255)
         if step >= 255:
             return image
@@ -381,8 +388,9 @@ class StageArt:
             dim = image.copy()
             dim.fill((step,) * 3, special_flags=pygame.BLEND_RGB_MULT)
             held = self._tones[key] = (image, dim)       # holding the original keeps its id its own
-            if len(self._tones) > _TONES_KEPT:
-                self._tones.popitem(last=False)
+            self._toned += _size(dim)
+            while self._toned > _TONES_BYTES and len(self._tones) > 1:
+                self._toned -= _size(self._tones.popitem(last=False)[1][1])
         else:
             self._tones.move_to_end(key)
         return held[1]
@@ -536,7 +544,7 @@ class StageArt:
         """Bytes of picture held, by kind (width x height x 4)."""
         def total(images) -> int:
             unique = {id(s): s for s in images if s is not None}
-            return sum(s.get_width() * s.get_height() * 4 for s in unique.values())
+            return sum(_size(s) for s in unique.values())
         return {
             "page": total((self._plate, self._night_plate, self.page, self.behind, self._bank, self.bank,
                            self._disc.image, self._rim.image)),
