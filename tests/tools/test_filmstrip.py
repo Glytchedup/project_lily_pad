@@ -62,8 +62,18 @@ def test_help_lists_every_scenario(capsys):
         filmstrip.main(["--help"])
     listed = capsys.readouterr().out
     for name in ("one:", "repeat:", "hold:", "pair:", "mash", "tour", "idle", "count:", "party",
-                 "goodnight", "dawn"):
+                 "goodnight", "dawn", "show", "nap"):
         assert f"\n  {name}" in listed
+
+
+def test_the_ladder_scenarios_shorten_the_wait_and_the_others_keep_it():
+    cfg = load(ROOT / "config.toml")
+    for name in ("one:C", "idle", "goodnight", "party"):
+        assert filmstrip.config_for(cfg, name) is cfg
+    show, nap = (filmstrip.config_for(cfg, name).stage for name in ("show", "nap"))
+    assert show.attract_minutes * 60 == nap.attract_minutes * 60 == filmstrip.WARMUP
+    assert show.night_minutes == 0 < nap.night_minutes < 1
+    assert cfg.stage.attract_minutes > 1
 
 
 def test_classic_mode_says_which_scenarios_it_cannot_film(tmp_path, capfd):
@@ -84,3 +94,33 @@ def test_a_stage_strip_says_the_phase_at_each_shot(tmp_path):
     assert any(c["kind"] == "say" and c["name"].startswith("night/") for c in report["cues"])
     assert (tmp_path / "goodnight.png").is_file()
     assert night.DUSK_SECONDS < frames[-1]["t"]
+
+
+@pytest.fixture
+def shuffle(tmp_path):
+    """The shipped config, with the stage and the pond taking turns."""
+    import re
+
+    text = (ROOT / "config.toml").read_text(encoding="utf-8")
+    text, n = re.subn(r'(?m)^mode\s*=\s*"\w+"', 'mode = "shuffle"', text, count=1)
+    assert n == 1
+    path = tmp_path / "shuffle.toml"
+    path.write_text(text, encoding="utf-8")
+    assert load(path).experience.mode == "shuffle"
+    return path
+
+
+def test_a_nap_strip_runs_down_the_ladder_and_ends_with_the_key(tmp_path, shuffle):
+    """And with no ``--mode`` a config that says shuffle films the stage."""
+    filmstrip.main(["--config", str(shuffle), "--size", "320x180", "nap", "--out", str(tmp_path)])
+    report = json.loads((tmp_path / "nap.json").read_text(encoding="utf-8"))
+    frames = report["frames"]
+    assert report["mode"] == "stage" and frames[0]["stage"]["show"]
+    phases = [f["stage"]["phase"] for f in frames]
+    assert list(dict.fromkeys(phases)) == ["day", "dusk", "goodnight", "night"] and phases[-1] == "day"
+    woken = report["presses"][0]["t"]
+    before, at = (next(f for f in frames if f["t"] == pytest.approx(woken + d)) for d in (-0.02, 0.0))
+    assert before["luma_mean"] == 0 < at["luma_mean"] and at["stage"]["friend"] == "cow"
+    lullaby = [(c["t"], c.get("name", "")) for c in report["cues"] if c["kind"] == "lullaby"]
+    assert [name for t, name in lullaby if t <= woken] == ["", "stop", "stop"]
+    assert [f["name"] for f in report["friends_shown"]] == ["cow"]

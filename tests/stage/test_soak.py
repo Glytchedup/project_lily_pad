@@ -32,11 +32,13 @@ from lilypad.input.mapper import KeyMapper
 from lilypad.lighting.keymap import COLS, KEY_MATRIX, ROWS
 from lilypad.lighting.mock import MockLightingBackend
 from lilypad.stage import cast, runtime
+from lilypad.stage.idleshow import CALL_EVERY, CALL_GAIN, MOST_CROSSING
+from lilypad.stage.night import DUSK_SECONDS, FADE_AT, FADE_SECONDS
 
 ROOT = Path("src/lilypad/assets")
 SMALL, FULL = (640, 360), (1920, 1080)
 FRAME = 1 / 60
-MINUTES = float(os.environ.get("LILYPAD_SOAK_MINUTES", "8"))
+MINUTES = float(os.environ.get("LILYPAD_SOAK_MINUTES", "20"))
 
 PHASE_AFTER = {"day": "dusk", "dusk": "goodnight", "goodnight": "night", "night": "day"}
 ABED = ("goodnight", "night")
@@ -51,6 +53,8 @@ TAP_EVERY = 0.12
 NAME_EVERY = 0.5
 LONGEST_ANSWER = 20.0            # ten ducklings and their stay, with room to spare
 NIGHT_PAGE_SECONDS = 20.0
+SUNSET_SECONDS = DUSK_SECONDS + FADE_AT + FADE_SECONDS     # from the first of dusk to black
+ALONE = 1.0                      # a key this long after the last is no part of a slap
 SLACK = 1.0
 EPSILON = 1e-6
 #: The most entries a list or dict may come to hold, unless it was built with more.
@@ -87,10 +91,11 @@ class Toddler:
         self.haste = self.rng.choice((0.2, 0.6, 1.0))
         self.gestures: list[list[tuple]] = []
         self._up_at: dict[str, float] = {}           # when each key is next free
+        wanders = 8 if cfg.stage.night_minutes < 1.0 else 2      # where the ladder is a short one
         self._moves = ((self.poke, 30), (self.again, 12), (self.slap, 12), (self.slaps, 5),
                        (self.lean, 7), (self.both_hands, 8), (self.tour, 8), (self.two_in_turn, 5),
                        (self.peekaboo, 12), (self.on_the_edge, 20), (self.party, 4),
-                       (self.combo, 4), (self.stall, 1), (self.wander_off, 2))
+                       (self.combo, 4), (self.stall, 1), (self.wander_off, wanders))
 
     def write(self, minutes: float) -> list[list[tuple]]:
         moves, weights = zip(*self._moves)
@@ -190,9 +195,16 @@ class Toddler:
         self._steps.append((self.at, "stall", self.rng.uniform(1.0, 8.0)))
 
     def wander_off(self) -> None:
-        asleep, rest = self.cfg.display.sleep_timeout, self.cfg.stage.rest_minutes * 60.0
-        self.at += self.rng.choice((self.rng.uniform(10.0, asleep), asleep + self.rng.uniform(0.0, 2.0),
-                                    asleep + rest * self.rng.uniform(0.2, 1.3)))
+        """For as long as it takes to reach any rung of the ladder, or the edge of one."""
+        stage, chance = self.cfg.stage, self.rng.uniform
+        show = stage.attract_minutes * 60.0
+        dusk = show + stage.night_minutes * 60.0
+        black = dusk + SUNSET_SECONDS
+        self.at += self.rng.choice((
+            chance(0.0, dusk), show + chance(-0.2, 2.0), chance(show, dusk), dusk + chance(-0.2, 0.5),
+            dusk + chance(0.0, SUNSET_SECONDS), dusk + DUSK_SECONDS + chance(-0.2, 2.0),
+            black + chance(-0.5, 0.5), black + stage.rest_minutes * 60.0 * chance(0.2, 1.3)))
+        self.poke(self.rng.choice((*FRIEND_KEYS, *DIGITS, "LEFTSHIFT")))
 
 
 # ---------------------------------------------------------------------- the room
@@ -327,6 +339,7 @@ class Room:
     def _key(self, name: str, down: bool) -> None:
         (self.held.add if down else self.held.discard)(name)
         if down:
+            self.rules.touched(name)
             was_asleep = self.engine.asleep
             self.rules.woken(was_asleep, self.engine.wake(self.now))
             self.engine.attract_key(name)
@@ -401,6 +414,13 @@ class Rules:
         self._tap_at = self._name_at = float("-inf")
         self._line_until = float("-inf")             # when the narrator's last name or line is over
         self._quiet = 0.0                            # seconds of frames since a key, long ones cut
+        self._days = 0                               # begun in this session
+        self._napping = self._showing = False        # when last looked at
+        self._met = 0                                # friends met when the show began
+        self._singing = False                        # the lullaby
+        self._called_at = float("-inf")              # when somebody in the show last called
+        self._down_at = float("-inf")                # the last key-down
+        self._expected: tuple[int, str] | None = None          # a frame, and who must be up on it
         self._frames_lit = 0
         self.lights = self.pictures = 0              # digests, to tell one session from another
         self._sizes = self._measure()
@@ -424,24 +444,44 @@ class Rules:
         now = self.engine.phase
         if now == self._phase:
             return
-        self.check(now == PHASE_AFTER[self._phase], f"the phase went from {self._phase} to {now}")
+        self.check(now == PHASE_AFTER[self._phase] or (now == "day" and self._napping),
+                   f"the phase went from {self._phase} to {now}")
+        if self._napping and now == "day":
+            self.seen[f"nap ended at {self._phase}"] += 1
         if now == "goodnight":
             self._goodnights = 0
         elif now == "night":
             self.check(self._goodnights == 1, f"night night was said {self._goodnights} times")
         elif now == "day":
             self._quiet = 0.0                        # it may begin well after the key went down
+            self._days += 1
         self.said.append((self.room.frames, now))
         self.seen[now] += 1
         self._phase = now
 
+    def touched(self, key: str) -> None:
+        """A raw key-down, before anything has heard of it."""
+        now, engine = self.room.now, self.engine
+        self._napping = engine.night.nap
+        if self._napping or engine.idle_show.active:
+            name = "ducklings" if key in DIGITS else cast.friend_for_key(key)
+            if name is not None and now - self._down_at > ALONE:
+                self._expected = self.room.frames, name
+        self._down_at = now
+
     def woken(self, was_asleep: bool, said_so: bool) -> None:
         self._quiet = 0.0
+        engine = self.engine
+        self.check(not engine.idle_show.active and engine.show_key is None, "the show went on")
+        self.check(not self._napping or engine.phase == "day", "a key left the nap going")
+        self._showing = False
         self.check(not self.engine.asleep, "a key left the screen asleep")
         self.check(said_so == was_asleep, "wake() did not say whether the screen was asleep")
         self.woke |= was_asleep
         self.seen["wake"] += was_asleep
         self.phase()
+        self._napping = False
+        self.check(engine.night.new_days == self._days, "a nap ended other than once")
 
     def answered(self, action, cues) -> None:
         self.heard(cues)
@@ -457,8 +497,12 @@ class Rules:
             self.said.append((self.room.frames, cue))
             self.seen[cue.kind] += 1
             self.check(0.0 < cue.gain <= 1.0, f"a gain of {cue.gain}")
-            self.check(not self.engine.asleep or cue.kind == "hush", f"{cue} on a black screen")
+            self.check(not self.engine.asleep or cue.kind == "hush" or cue.name == "stop",
+                       f"{cue} on a black screen")
             self.check(cue.kind not in ACTS or self._phase not in ABED, f"{cue} at bedtime")
+            if cue.kind == "voice" and self.engine.idle_show.active:
+                self._call(cue)
+                continue
             self.check(cue.kind not in ACTS or self._quiet < LONGEST_ANSWER, f"{cue} with nobody there")
             getattr(self, f"_{cue.kind}", lambda cue: None)(cue)
 
@@ -482,6 +526,25 @@ class Rules:
         self.check(over <= EPSILON, f"{cue.name} called over the narrator, {over:.2f} s too soon")
         self.check(self.engine.friend == cue.name, f"{cue.name} called and is not there")
         self.check(self._phase == "day", f"{cue.name} called at {self._phase}")
+
+    def _call(self, cue) -> None:
+        """Somebody in the idle show calls: not an answer to any key."""
+        now = self.room.now
+        self.seen["call"] += 1
+        self.check(cue.gain == CALL_GAIN, f"{cue.name} called at {cue.gain}")
+        self.check(cue.name in [name for name, _ in self.engine.idle_show.figures],
+                   f"{cue.name} called and is not in the show")
+        self.check(now - self._called_at >= CALL_EVERY - EPSILON, "two calls too close together")
+        self.check(now >= self._line_until - EPSILON, f"{cue.name} called over the narrator")
+        self._called_at = now
+
+    def _lullaby(self, cue) -> None:
+        if cue.name == "stop":
+            self._singing = False
+            return
+        self.check(self._phase == "dusk" and not self._singing, f"the lullaby began at {self._phase}")
+        self.check((self.room.frames, "dusk") in self.said[-20:], "the lullaby did not begin with the dusk")
+        self._singing = True
 
     def _say(self, cue) -> None:
         clip = self.room.audio._clip(*cue.name.split("/"))
@@ -510,7 +573,9 @@ class Rules:
         room, engine = self.room, self.engine
         self.check(not (self.woke and engine.asleep), "the screen went black on the key that woke it")
         self.check(not engine._cues, "a cue was left behind")
+        self._napping = engine.night.nap
         self._page()
+        self._show()
         self._bed()
         self._keyboard()
         if room.frames % HELD_EVERY == 0:
@@ -539,13 +604,47 @@ class Rules:
         if self._phase in ("day", "dusk") and self._quiet > LONGEST_ANSWER:
             self.check(not subjects, f"{subjects} will not leave")
 
+    def _show(self) -> None:
+        engine, show = self.engine, self.engine.idle_show
+        figures = show.figures
+        ways = [how for _, how in figures]
+        self.check(show.active or not figures, "the show is over and somebody is still on")
+        self.check(sum(how == "cross" for how in ways) <= MOST_CROSSING, f"{figures} at once")
+        self.check(ways == ["peek"] or "peek" not in ways, f"{figures} at once")
+        if show.active:
+            self.check(self._phase == "day" and not engine.party and not engine.asleep, "a show too many")
+            self.check(not figures or not engine.subjects(), "the show is in somebody's way")
+            if not self._showing:
+                self._met = len(engine.friends_met)
+            self.check(len(engine.friends_met) == self._met, "somebody in the show counts as met")
+            self.seen["show"] += not self._showing
+            for how in ways:
+                self.seen[f"show {how}"] += 1
+        self._showing = show.active
+        self.check(engine.show_key is None or figures, "a key glows for nobody")
+        for rect in show.bounds(self.room.now):
+            self.check(rect.top >= 0, f"somebody in the show is too high: {rect}")
+
     def _bed(self) -> None:
         engine, cfg = self.engine, self.room.cfg
+        frame, name = self._expected or (self.room.frames, None)
+        if name is not None and (name in [who for who, _ in engine.subjects()]
+                                 or self.room.frames > frame):
+            self.check(name in [who for who, _ in engine.subjects()], f"nobody answered: {name}")
+            self.seen["answered at once"] += 1
+            self._expected = None
+        self.check(engine.night.new_days == self._days, f"{engine.night.new_days} new days")
+        self.check(not engine.asleep or self._phase == "night", "a black screen by day")
+        self.check(engine.day_over == (engine.asleep and self._napping), "day_over is wrong")
+        lullaby = {"day": False, "dusk": True, "goodnight": True}.get(self._phase, self._singing)
+        self.check(self._singing == (lullaby and not engine.asleep), "the lullaby is wrong")
         self.check(not engine.party or self._phase == "day", f"a party at {self._phase}")
         self.check(not self.room.audio.party_active or self._phase == "day", f"party music at {self._phase}")
         self.check(not engine.party or not engine.asleep, "a party on a black screen")
-        limit = {"day": cfg.display.sleep_timeout, "night": NIGHT_PAGE_SECONDS}.get(self._phase, math.inf)
-        self.check(engine.asleep or self._quiet < limit + SLACK, "the screen will not sleep")
+        night = cfg.stage.night_minutes
+        sunset = (cfg.stage.attract_minutes + night) * 60.0 if night > 0 else math.inf
+        limit = {"day": sunset, "night": NIGHT_PAGE_SECONDS}.get(self._phase, math.inf)
+        self.check(engine.asleep or self._quiet < limit + SLACK, "the page will not go dark")
 
     def _keyboard(self) -> None:
         backend = self.room.backend
@@ -569,7 +668,8 @@ class Rules:
 # ------------------------------------------------------------------ the sessions
 
 def config(*, gap=120.0, sleep=300.0, **stage):
-    """The shipped settings; the music is the bundled one, whatever this machine has."""
+    """The shipped settings; the music is the bundled one, whatever this machine has. ``sleep`` is
+    the pond's screen timeout, which the stage does not read."""
     cfg = load_config(Path("config.toml"))
     return replace(cfg, stage=replace(cfg.stage, **stage),
                    display=replace(cfg.display, sleep_timeout=sleep),
@@ -577,18 +677,21 @@ def config(*, gap=120.0, sleep=300.0, **stage):
                                  background_folder="tests/no-such-folder"))
 
 
-#: By turns: the shipped settings; short days with whole evenings; the same by moonlight; days
-#: that only the parent ends, and no words.
+#: By turns: the shipped settings; short days with whole evenings; the same by moonlight, with no
+#: show; days that only the parent or an empty room ends, with no words; a show that goes on for
+#: ever.
 HOUSES = (
     dict(),
-    dict(gap=20.0, sleep=45.0, wind_down_minutes=0.25, rest_minutes=0.4),
-    dict(gap=15.0, sleep=60.0, wind_down_minutes=0.5, rest_minutes=0.3, light="moon"),
-    dict(gap=30.0, sleep=35.0, wind_down_minutes=0.0, rest_minutes=0.5, word=False),
+    dict(gap=20.0, attract_minutes=0.1, night_minutes=0.3, wind_down_minutes=0.25, rest_minutes=0.4),
+    dict(gap=15.0, attract_minutes=0.0, night_minutes=0.2, wind_down_minutes=0.5, rest_minutes=0.3,
+         light="moon"),
+    dict(gap=30.0, attract_minutes=0.05, night_minutes=0.4, rest_minutes=0.5, word=False),
+    dict(gap=30.0, attract_minutes=0.05, night_minutes=0.0, rest_minutes=0.5),
 )
 
 
 def _seeds() -> range:
-    first, _, last = os.environ.get("LILYPAD_SOAK_SEEDS", "0-3").partition("-")
+    first, _, last = os.environ.get("LILYPAD_SOAK_SEEDS", "0-4").partition("-")
     return range(int(first), int(last or first) + 1)
 
 
@@ -621,8 +724,10 @@ def test_the_same_seed_plays_the_same_session():
 
 def test_the_sessions_go_everywhere():
     """Or a rule could hold because nothing ever tried it."""
-    seen = sum((played(seed, MINUTES).seen for seed in range(4)), Counter())
-    for what in (*PHASE_AFTER, "wake", "party earned", "party by hand", "peek", *ACTS):
+    seen = sum((played(seed, MINUTES).seen for seed in range(5)), Counter())
+    for what in (*PHASE_AFTER, "wake", "party earned", "party by hand", "peek", *ACTS, "show",
+                 "show cross", "show peek", "call", "lullaby", "answered at once", "nap ended at dusk",
+                 "nap ended at goodnight", "nap ended at night"):
         assert seen[what], f"nobody ever saw: {what}"
 
 
@@ -640,9 +745,17 @@ def test_a_friend_does_not_call_over_the_line_that_opens_a_party():
     assert seen["party by hand"] and seen["name"] and seen["voice"]
 
 
-def test_no_party_starts_on_a_black_screen():
-    """The next party is earned at once, and its wait ends after the screen has gone to sleep."""
+def test_no_party_starts_in_a_nap():
+    """The next party is earned at once, and its wait ends after the sun has set on an empty room."""
     tour = [poke(key, start + 0.7 * i) for start in (1.0, 70.0) for i, key in enumerate("ABCDEFGH")]
-    with Room(config(gap=120.0, sleep=60.0), seed=1) as room:
+    with Room(config(gap=120.0, attract_minutes=0.0, night_minutes=0.5), seed=1) as room:
+        seen = room.play([*tour, poke("LEFTSHIFT", 260.0)], 262.0).seen
+    assert seen["party earned"] == 1 and seen["nap ended at night"] == 1
+
+
+def test_a_party_whose_wait_ends_during_the_show_ends_the_show():
+    """Nobody is at the keys, and it is still day: the eight friends she met have earned it."""
+    tour = [poke(key, start + 0.7 * i) for start in (1.0, 70.0) for i, key in enumerate("ABCDEFGH")]
+    with Room(config(gap=60.0, attract_minutes=0.1, night_minutes=5.0), seed=1) as room:
         seen = room.play(tour, 200.0).seen
-    assert seen["party earned"]
+    assert seen["party earned"] == 2 and seen["show"] >= 2 and not seen["dusk"]

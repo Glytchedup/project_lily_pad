@@ -22,7 +22,7 @@ class Stage:
     """What ``follow`` reads of the engine."""
 
     def __init__(self):
-        self.friend_key, self.phase, self.asleep = None, "day", False
+        self.friend_key, self.show_key, self.phase, self.asleep = None, None, "day", False
 
 
 class Board:
@@ -107,6 +107,28 @@ def test_the_friends_key_stays_warm_until_the_friend_leaves():
     board.run(1.5)
     assert board.key("C") == CREAM
     assert_gentle(board.frames, pressed=["C"])
+
+
+def test_the_key_of_a_friend_in_the_idle_show_glows_softly_and_alone():
+    board = Board()
+    rest = board.key("C")
+    board.engine.show_key = "C"
+    board.run(2.0)
+    soft = board.key("C")
+    assert light(rest) < light(soft) and colours(board.backend.last_grid) == {rest, soft}
+    board.engine.show_key = "D"
+    board.run(2.0)
+    assert board.key("C") == rest and board.key("D") == soft
+    board.engine.show_key, board.engine.friend_key = None, "D"     # the key is pressed: she is met
+    board.run(2.0)
+    assert light(board.key("D")) > light(soft)
+    board.engine.show_key, board.engine.friend_key = "D", None
+    board.run(2.0)
+    assert board.key("D") == soft
+    board.engine.show_key = None
+    board.run(2.0)
+    assert colours(board.backend.last_grid) == {rest}
+    assert_gentle(board.frames)
 
 
 def test_a_friend_no_press_asked_for_comes_and_goes_gently():

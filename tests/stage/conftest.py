@@ -34,7 +34,7 @@ KEYS = {cast.friend_for_key(key): key
 
 
 def stage_config(**changes):
-    """The shipped config. ``sleep_timeout`` goes to [display], the rest to [stage].
+    """The shipped config with changes to its [stage] table (``sleep_timeout``: to [display]).
 
     Play never winds down by itself unless a test asks for it, so that a long test of
     something else does not drift into the evening.

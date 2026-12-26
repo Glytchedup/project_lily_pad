@@ -139,7 +139,7 @@ class Device(LightingBackend):
 class Engine:
     """What the loop needs of an engine, and a record of what it was asked."""
 
-    praise = album = attract = show = parade = beat_clock = friend_key = None
+    praise = album = attract = show = parade = beat_clock = friend_key = show_key = None
     party = party_line_pending = False
     blooms, phase = (), "day"
 

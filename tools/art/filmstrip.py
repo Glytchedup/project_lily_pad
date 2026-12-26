@@ -11,14 +11,16 @@ audio engine on a virtual 60 fps clock, then writes:
 Scenarios (--help lists them). KEY is an evdev key name without KEY_ (C, 3, SPACE,
 ENTER, F8, LEFT).
 
---mode picks the classic pond or the stage, whatever the config says. In stage mode the
-JSON also has every cue with its time, who was on the page in each frame and how tall,
-the phase and party at each frame, and when the page was first empty again.
+--mode picks the classic pond or the stage, whatever the config says; without it a config that
+lets the two take turns ("shuffle") films the stage. In stage mode the JSON also has every cue
+with its time, who was on the page in each frame and how tall, who was in the idle show, the
+phase and party at each frame, and when the page was first empty again.
 
     python tools/art/filmstrip.py --out work/strips one:C repeat:C mash tour
     python tools/art/filmstrip.py --out work/legacy --config config.legacy.toml one:C
     python tools/art/filmstrip.py --out work/stage --mode stage one:C pair:C:D mash
     python tools/art/filmstrip.py --out work/stage --mode stage count:10 party goodnight dawn
+    python tools/art/filmstrip.py --out work/stage --size 1920x1080 show nap
 
 It runs headless and offline, and never opens a window.
 """
@@ -61,8 +63,17 @@ SCENARIOS = """scenarios:
   party         stage only: eight friends met quickly, the party they earn, one letter in it
   goodnight     stage only: the parent combo, dusk, goodnight, black, the night page woken
   dawn          stage only: goodnight, then the combo again from the woken night page
+  show          stage only: nobody touches anything and the idle show runs, until a key
+  nap           stage only: the show, the sunset nobody asked for, black, and the key that ends it
 """
-STAGE_ONLY = ("party", "goodnight", "dawn")
+STAGE_ONLY = ("party", "goodnight", "dawn", "show", "nap")
+#: ``[stage]`` settings a scenario needs so that it is not minutes long. The show starts as the
+#: warm-up ends: the page is touched at the beginning of it.
+SETTINGS = {
+    "show": {"attract_minutes": WARMUP / 60, "night_minutes": 0.0},
+    "nap": {"attract_minutes": WARMUP / 60, "night_minutes": 0.1},
+}
+SHOW_SECONDS = 60.0                 # of the show, before the key in "show"
 PARTY_FRIENDS = "CDEFGHIJ"          # eight different friends
 PARTY_GAP = 0.6                     # further apart than a new friend can replace the last
 COMBO_STAGGER = 0.2                 # further apart than the keys of a palm slap
@@ -119,6 +130,33 @@ def _evening_script(stage, dawn):
     return events + again, shots
 
 
+def _show_script():
+    """The idle show, and the key that sends whoever is on the page away."""
+    shots = tuple(1.0 + 3.0 * i for i in range(20))
+    return _tap("C", SHOW_SECONDS), (*shots, *(SHOW_SECONDS + t for t in (0.0, 0.1, 0.3, 2.0)))
+
+
+def _nap_script():
+    """From the show through a sunset nobody asked for to the key that ends the dark."""
+    from lilypad.stage import night
+
+    dusk = SETTINGS["nap"]["night_minutes"] * 60
+    goodnight = dusk + night.DUSK_SECONDS
+    black = goodnight + night.FADE_AT + night.FADE_SECONDS
+    woken = black + 4.0
+    return _tap("C", woken), (
+        dusk - 0.5, dusk + 0.3, dusk + 20.0, dusk + 40.0, dusk + 59.5, goodnight + 2.0,
+        goodnight + 10.0, goodnight + 15.0, black + 1.0, woken - 0.02, woken, woken + 0.1,
+        woken + 0.4, woken + 0.9, woken + 1.6, woken + 2.6)
+
+
+def config_for(cfg, name):
+    """The config a scenario runs with."""
+    changes = SETTINGS.get(name.partition(":")[0])
+    return cfg if changes is None else dataclasses.replace(
+        cfg, stage=dataclasses.replace(cfg.stage, **changes))
+
+
 def script_for(name, stage=None):
     """(key events, capture times) for a scenario. Times are seconds after the warm-up.
 
@@ -129,6 +167,10 @@ def script_for(name, stage=None):
         return _party_script()
     if kind in ("goodnight", "dawn"):
         return _evening_script(stage, kind == "dawn")
+    if kind == "show":
+        return _show_script()
+    if kind == "nap":
+        return _nap_script()
     if kind == "count":
         last = (int(key) - 1) * 0.8                      # when the last one comes up
         shots = (-0.02, 0.3, last / 2 + 0.3, last + 0.3, last + 2.0, last + 4.2, last + 4.6,
@@ -235,6 +277,7 @@ def stage_frame(eng, size):
         "subjects": [{"name": who, "height": round(box.h / h, 3), "centre_x": round(box.centerx / w, 3),
                       "top": round(box.top / h, 3), "visible": round(max(0, min(box.bottom, lip) - box.top) / h, 3)}
                      for who, box in eng.subjects()],
+        "show": [{"name": who, "how": how} for who, how in eng.idle_show.figures],
     }
 
 
@@ -245,6 +288,7 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
     from lilypad.input.mapper import KeyMapper
     from lilypad.stage import runtime
 
+    source, cfg = cfg_path_name(cfg), config_for(cfg, name)
     staged = runtime.is_stage(cfg)
     events, shots = script_for(name, cfg.stage)[0], shots_for(name, staged, cfg.stage)
     cues, shown, emptied = [], [], None
@@ -394,7 +438,7 @@ def run_scenario(pygame, np, app, cfg, name, size, out, root):
             break
     peak = max(motion[warm:end], default=0.0)
     report = {
-        "scenario": name, "size": list(size), "config": str(cfg_path_name(cfg)),
+        "scenario": name, "size": list(size), "config": str(source),
         "presses": [{"t": round((tick - warm) / FPS, 3), "key": k} for tick, k, p in queue if p],
         "ambient_motion_pct": round(100 * ambient, 3),
         "peak_motion_pct": round(100 * peak, 2),
@@ -497,7 +541,8 @@ def main(argv=None):
     p.add_argument("scenario", nargs="+", help="see the list of scenarios below")
     p.add_argument("--src", type=Path, default=ROOT / "src")
     p.add_argument("--config", type=Path)
-    p.add_argument("--mode", choices=("classic", "stage"), help="instead of the config's own")
+    p.add_argument("--mode", choices=("classic", "stage"),
+                   help="instead of the config's own, where shuffle films the stage")
     p.add_argument("--size", default="1280x720")
     p.add_argument("--out", type=Path, default=Path("work/strips"))
     p.add_argument("--_worker", action="store_true", help=argparse.SUPPRESS)

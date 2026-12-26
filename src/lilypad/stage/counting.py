@@ -190,6 +190,10 @@ class Counting:
         self._rows.clear()
         self._quiet_at = float("-inf")
 
+    def keep_newest(self) -> None:
+        """Rows that were making way for the newest one are off the page at once."""
+        del self._rows[:-1]
+
     def update(self, now: float) -> None:
         """Once a frame, before drawing."""
         if (row := self._standing) is not None:

@@ -41,7 +41,7 @@ def run(engine, start, seconds):
     return now, heard
 
 
-@pytest.mark.parametrize("module", ["counting", "party", "night"])
+@pytest.mark.parametrize("module", ["counting", "party", "night", "idleshow"])
 def test_no_module_reaches_into_another_objects_private_names(module):
     tree = ast.parse((STAGE / f"{module}.py").read_text(encoding="utf-8"))
     reached = [f"line {node.lineno}: .{node.attr}" for node in ast.walk(tree)

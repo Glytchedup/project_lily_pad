@@ -104,7 +104,6 @@ class ExperienceConfig:
 @dataclass(frozen=True)
 class StageConfig:
     light: str = "day"                 # day | moon
-    # The next four are read by nothing yet: docs/stage/SPEC-16-idle-ladder.md is their contract.
     attract_minutes: float = 5.0       # no key for this long and the friends put on a show; 0 = never
     night_minutes: float = 5.0         # this much longer with no key and the sun sets; 0 = never
     attract_calls: bool = True         # a friend in the show calls softly now and then

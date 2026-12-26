@@ -424,17 +424,25 @@ def test_g_other_keys_bring_nobody_and_say_nothing(audio, key):
 
 # ------------------------------------------- H: nothing performs, and an end
 
-def test_h_at_rest_nothing_is_said_and_the_screen_goes_to_sleep(audio):
-    rig = Rig(audio, cfg=stage_config(sleep_timeout=30.0))
-    rig.run(29.0)
-    assert not rig.engine.asleep
-    rig.run(1.5)
-    # The only cue is the hush that makes sure nothing sounds on in the dark.
-    assert rig.engine.asleep and [cue.kind for _, cue in rig.heard()] == ["hush"]
+def test_h_at_rest_nothing_is_said_and_with_nobody_there_the_sun_sets(audio):
+    rig = Rig(audio, cfg=stage_config(attract_minutes=0.0, night_minutes=0.5))
+    rig.run(30.0)
+    assert rig.engine.phase == "day" and rig.cues == [] and rig.engine.subjects() == []
+    rig.run_until(lambda: rig.engine.asleep, 85.0)
+    assert [(cue.kind, cue.name) for _, cue in rig.heard()] == [
+        ("lullaby", ""), ("say", "night/sheep"), ("lullaby", "stop"), ("hush", "")]
     assert rig.engine.subjects() == []
     assert pygame.mask.from_threshold(rig.draw(), (0, 0, 0), (1, 1, 1, 255)).count() == 640 * 360
     rig.poke("LEFTSHIFT")
-    assert not rig.engine.asleep
+    assert not rig.engine.asleep and rig.engine.phase == "day"
+
+
+def test_h_with_both_idle_times_off_the_page_stays_lit(audio):
+    """``display.sleep_timeout`` is the pond's: a night is the stage's only darkness."""
+    rig = Rig(audio, cfg=stage_config(attract_minutes=0.0, night_minutes=0.0, sleep_timeout=1.0))
+    rig.run(20.0)
+    assert not rig.engine.asleep and rig.engine.phase == "day" and rig.cues == []
+    assert not rig.engine.idle_show.active
 
 
 def evening(rig):

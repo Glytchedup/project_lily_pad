@@ -1,14 +1,15 @@
 """Measure the renderer, including input, spawns and display.flip(), on a fixed-step replay.
 
 The classic scenes replay the pond (``heavy``, ``party``, ``parade``, ``idle``). With
-``--mode stage``, or a config that says stage, the stage is built through ``stage.runtime`` as
-the app builds it, and replays ``busy``, ``party`` or ``evening``.
+``--mode stage``, or a config that says stage or shuffle, the stage is built through
+``stage.runtime`` as the app builds it, and replays ``busy``, ``party``, ``evening`` or ``show``.
 """
 
 from __future__ import annotations
 
 import argparse
 from bisect import bisect_right
+from dataclasses import replace
 from itertools import count
 import json
 import math
@@ -30,6 +31,7 @@ from .effects.glow import set_fx_style
 from .effects.layout import layout_for
 from .input.base import KeyEvent
 from .input.mapper import KeyMapper, classify
+from .stage.runtime import is_stage
 
 SEED = 42
 # Six taps/s stays below the rate-triggered mash wash, so heavy exercises
@@ -40,7 +42,7 @@ _SCRIPTS = {
     "parade": (0, ()),
     "idle": (0, ()),
 }
-_STAGE_SCENES = ("busy", "party", "evening")
+_STAGE_SCENES = ("busy", "party", "evening", "show")
 
 _BUSY_LOOP = 20.0             # seconds; the busy scene then starts again
 _SLAP_KEYS = ("D", "F", "G", "C", "V", "R")
@@ -52,6 +54,7 @@ _PARTY_FRIENDS = "CDEFGHIJ"   # met before the party, this far apart
 _MEET_GAP = 0.6
 _PARTY_LEAD = 6.0             # seconds before the party starts; not measured
 _EVENING_LEAD = 1.0           # the parent's combo comes after this long; not measured
+_SHOW_AFTER = 1.0             # seconds before the idle show starts; not measured
 _STAGGER = 0.2                # further apart than the keys of a palm slap
 
 
@@ -240,6 +243,9 @@ def _stage_script(scenario: str, seconds: float, cfg: Config):
         for i, key in enumerate(_PARTY_FRIENDS):
             events += _tapped(i * _MEET_GAP, key)
         start, end = _PARTY_LEAD, _PARTY_LEAD + seconds
+    elif scenario == "show":
+        events += _tapped(0.0, "LEFTSHIFT")              # the last touch, and then nobody
+        start, end = _SHOW_AFTER, _SHOW_AFTER + seconds
     else:
         combo = cfg.stage.goodnight_combo
         full = _EVENING_LEAD + _STAGGER * (len(combo) - 1) + cfg.stage.goodnight_hold
@@ -352,6 +358,8 @@ def _run_stage(screen: pygame.Surface, scenario: str, seconds: float, cfg: Confi
     from .lighting import make_backend
     from .stage import runtime
 
+    if scenario == "show":
+        cfg = replace(cfg, stage=replace(cfg.stage, attract_minutes=_SHOW_AFTER / 60, night_minutes=0.0))
     engine = runtime.build_engine(screen.get_size(), cfg, root=root, rng=random.Random(SEED))
     lighting = runtime.build_lighting(make_backend("mock"), cfg)
     audio = runtime.build_audio(cfg, kiosk=kiosk)
@@ -369,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("classic", "stage"), help="instead of the config's own")
     parser.add_argument("--scenario", choices=tuple(dict.fromkeys((*_SCRIPTS, *_STAGE_SCENES))),
                         help="classic: heavy (default), party, parade, idle. "
-                             "stage: busy (default), party, evening")
+                             "stage: busy (default), party, evening, show")
     parser.add_argument("--seconds", type=float, default=20,
                         help="seconds of game time at the configured frame rate; "
                              "the stage's evening has its own length")
@@ -386,7 +394,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load(config_path)
     if cfg.display.fps < 1:
         parser.error("display.fps must be positive")
-    staged = (args.mode or cfg.experience.mode) == "stage"
+    if args.mode:
+        cfg = replace(cfg, experience=replace(cfg.experience, mode=args.mode))
+    staged = is_stage(cfg)
     scenario = args.scenario or ("busy" if staged else "heavy")
     if scenario not in (_STAGE_SCENES if staged else _SCRIPTS):
         parser.error(f"--scenario {scenario} is not a {'stage' if staged else 'classic'} scene; "

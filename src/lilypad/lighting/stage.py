@@ -1,8 +1,9 @@
 """Keyboard lights for the stage: a steady dim cream, a coral key where she presses.
 
-A pressed key glows and fades, the friend's key stays warm while the friend is up, and the
-board goes amber at dusk and dark at goodnight. Nothing moves across the keys, and apart
-from a key lighting up under a press, every change is a slow one.
+A pressed key glows and fades, the friend's key stays warm while the friend is up (more softly
+while the friend is only in the idle show), and the board goes amber at dusk and dark at
+goodnight. Nothing moves across the keys, and apart from a key lighting up under a press, every
+change is a slow one.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ WAKE_SECONDS = 0.8                  # the board comes up from dark after sleep
 DUSK_SECONDS = 60.0
 GOODNIGHT_SECONDS = 18.0            # as long as the picture takes to go black
 TURN_SECONDS = 1.0                  # into a new day, or the night page
+SHOW_TINT = 0.6                     # of the friend's tint: the key of a friend in the idle show
 DIM = 0.5                           # a press after the day is over
 BEDTIME_SECONDS = 4.0               # a glow brighter than goodnight allows comes down this slowly
 OVER_TINT = 0.25                    # what a press then adds, at least, to the friend's own key
@@ -52,14 +54,14 @@ class StageLighting(LightingEngine):
         self._from = (*CREAM, 1.0)          # resting colour and tint strength at that change
         self._glows: dict[tuple[int, int], list] = {}       # cell: [pressed at, brightest colour]
         self._warm: dict[tuple[int, int], float] = {}       # cell: share of the friend's tint
-        self._friend_cell: tuple[int, int] | None = None
         self._followed_at: float | None = None
         self._sent = self._at_bedtime = blank_grid()     # last sent, and when goodnight began
         self._waking = False
         self._woke_at = float("-inf")
 
     def follow(self, cues, engine, now: float) -> None:
-        """The cues of this frame, with the stage they came from (``friend_key``, ``phase``)."""
+        """The cues of this frame, with the stage they came from (``friend_key``, ``show_key``,
+        ``phase``)."""
         phase = engine.phase
         if phase != self._phase and phase in PHASES:
             self._from = self._ambient(now)
@@ -69,12 +71,15 @@ class StageLighting(LightingEngine):
         passed = 0.0 if self._followed_at is None else now - self._followed_at
         self._followed_at = now
         step = max(0.0, min(LONGEST_STEP, passed)) / FRIEND_FADE_SECONDS
-        self._friend_cell = KEY_MATRIX.get(engine.friend_key)
-        if self._friend_cell is not None:
-            self._warm.setdefault(self._friend_cell, 0.0)
+        warmest = 1.0
+        if (friend := KEY_MATRIX.get(engine.friend_key)) is None:
+            friend, warmest = KEY_MATRIX.get(engine.show_key), SHOW_TINT
+        if friend is not None:
+            self._warm.setdefault(friend, 0.0)
         for cell, share in list(self._warm.items()):
-            share = min(1.0, share + step) if cell == self._friend_cell else share - step
-            if share > 0.0 or cell == self._friend_cell:
+            goal = warmest if cell == friend else 0.0
+            share = min(goal, share + step) if share < goal else max(goal, share - step)
+            if share > 0.0 or cell == friend:
                 self._warm[cell] = share
             else:
                 del self._warm[cell]

@@ -20,6 +20,7 @@ from .companions import SMALL_HOP, Companions
 from .counting import Counting
 from .daisies import Daisies
 from .friend import DROP_SECONDS, Friend
+from .idleshow import IdleShow
 from .layout import Layout
 from .night import Night
 from .party import PartyShow
@@ -41,8 +42,6 @@ class StageEngine:
     # What the classic scene has and the page has not; the main loop asks for each.
     praise = album = attract = storybook = show = parade = None
     blooms: tuple = ()
-    #: What plays while nobody is at the keys (docs/stage/SPEC-16-idle-ladder.md, 16.5).
-    idle_show = None
 
     def __init__(self, size: tuple[int, int], cfg, *, root: Path,
                  rng: random.Random | None = None, lily_seed: int | None = None) -> None:
@@ -52,7 +51,6 @@ class StageEngine:
         self.layout = Layout(size)
         self.art = StageArt(self.layout, root=root, lily=cfg.scene.lily)
         self.show_word = cfg.stage.word          # print names and numbers on the bank
-        self._sleep_timeout = cfg.display.sleep_timeout
 
         #: Set by the main loop: called with (name, now) when a press brings a friend up.
         self.on_animal = None
@@ -86,6 +84,8 @@ class StageEngine:
         self.counting = Counting(self)
         self.party_show = PartyShow(self)
         self.night = Night(self, cfg.stage)
+        #: What plays while nobody is at the keys. ``attract`` is the pond's, and stays None.
+        self.idle_show = IdleShow(self, calls=cfg.stage.attract_calls)
         self._grade = PageGrade()
         self._graded_at = float("-inf")
         held = self.art.held()
@@ -135,6 +135,15 @@ class StageEngine:
     def friend_key(self) -> str | None:
         return self._friend.key if self.friend is not None else None
 
+    @property
+    def show_key(self) -> str | None:
+        """The key of the friend the idle show has just brought on, for the keyboard's lights."""
+        return self.idle_show.key
+
+    def idle_seconds(self, now: float) -> float:
+        """How long nobody has touched a key. The end of a party counts as a touch."""
+        return 0.0 if self.last_action_time is None else now - self.last_action_time
+
     def may_replace(self, now: float) -> bool:
         """A new subject may come: the last one has had its moment, and at most one figure is
         in view to go down behind it."""
@@ -143,7 +152,8 @@ class StageEngine:
         return now - self._subject_at >= SUBJECT_EVERY and in_view <= 1
 
     def subjects(self) -> list[tuple[str, pygame.Rect]]:
-        """Every figure standing on the page and the rectangle it fills, for tools and tests."""
+        """Every figure standing on the page and the rectangle it fills, for tools and tests.
+        Those of the idle show are not among them: they never make a key wait."""
         friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
         out = [(f.name, f.bounds(self._now)) for f in friends]
         if (ducklings := self.counting.bounds(self._now)) is not None:
@@ -158,7 +168,8 @@ class StageEngine:
         self._line_until = now + LINE_MAY_SOUND
         self.emit(Cue("say", line))
 
-    def _hush(self) -> None:
+    def hush(self) -> None:
+        """Whatever is being said fades now."""
         self._line_until = float("-inf")
         self.emit(Cue("hush"))
 
@@ -239,12 +250,24 @@ class StageEngine:
         never cut."""
         speaking = self._friend is not None or self.counting.active or now < self._line_until
         if speaking and not self.party_show.announcing(now):
-            self._hush()
+            self.hush()
         if self._friend is not None:
             self._friend.leave(now, DROP_SECONDS)
             self._outgoing.append(self._friend)
             self._friend = None
         self.counting.leave(now, DROP_SECONDS)
+
+    def fresh_page(self, now: float) -> None:
+        """A new day: whoever is up drops, and nothing of the evening makes the next press wait."""
+        if self._friend is not None:
+            self._outgoing.clear()           # two figures at most: the newest, and who comes next
+            self.counting.clear()
+        elif self.counting.active:
+            self._outgoing.clear()
+            self.counting.keep_newest()
+        self.clear_page(now)
+        self._subject_at = float("-inf")
+        self._presses.reset()
 
     def bring(self, name: str, key: str, now: float, *, speaks: bool = True, calls: bool = True,
               sleepy: bool | None = None, met: bool = True, word: bool | None = None) -> Friend:
@@ -271,12 +294,6 @@ class StageEngine:
             self.last_action_time = now
         self.night.update(dt, now)
         self.key_came_down = False
-        # The night page has its own time, which ``Night.update`` keeps.
-        if (self._sleep_timeout > 0 and not self.asleep and not self.party and self.phase != "night"
-                and now - self.last_action_time >= self._sleep_timeout):
-            log.info("screen asleep after %.0fs with no keypresses — any key wakes it",
-                     now - self.last_action_time)
-            self.fall_asleep(now)
         if self.asleep:
             return
         self._act_on_held_back(now)
@@ -290,6 +307,7 @@ class StageEngine:
             self._friend.update(now)
             if self._friend.gone(now):
                 self._friend = None
+        self.idle_show.update(now)
         self.companions.update(now)
         self.daisies.update(now)
         grade = self.night.grade(now)
@@ -311,7 +329,8 @@ class StageEngine:
         word = self.night.word(now) or self.counting.word(now)
         if word is None and self._friend is not None:
             word = self._friend.word(now)
-        for sprite, alpha in filter(None, (*(f.word(now) for f in self._outgoing), word)):
+        leaving = (self.idle_show.word(now), *(f.word(now) for f in self._outgoing))
+        for sprite, alpha in filter(None, (*leaving, word)):
             image = tone(sprite.image)
             image.set_alpha(round(255 * alpha))
             surface.blit(image, sprite.rect_at(self.layout.centre_x, self.layout.word_baseline))
@@ -319,9 +338,10 @@ class StageEngine:
         self.night.draw_over(surface, now)
 
     def _draw_subjects(self, surface: pygame.Surface, now: float) -> None:
-        """The friend or the ducklings, with the bank's lip in front of them."""
+        """The friend or the ducklings, with the bank's lip in front of them; the idle show's
+        figures go behind both."""
         friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
-        areas = [f.bounds(now) for f in friends]
+        areas = [*self.idle_show.bounds(now), *(f.bounds(now) for f in friends)]
         if (ducklings := self.counting.bounds(now)) is not None:
             areas.append(ducklings)
         if not areas:
@@ -331,6 +351,7 @@ class StageEngine:
         source = lip.move(0, -art.bank_top)
         if lip.h:
             surface.blit(art.behind, lip, source)
+        self.idle_show.draw(surface, now, self._tone)
         for friend in friends:
             friend.draw(surface, now, self._tone)
         if ducklings is not None:
@@ -341,6 +362,7 @@ class StageEngine:
     # ---------------------------------------------------------------- the party
 
     def start_party(self, now: float, beat_clock=None) -> None:
+        self.idle_show.leave(now)
         self.party_show.start(now, beat_clock)
 
     def set_party_clock(self, clock) -> None:
@@ -357,8 +379,13 @@ class StageEngine:
 
     def fall_asleep(self, now: float) -> None:
         """Black screen, silence, and an empty page behind it."""
+        self.emit(Cue("lullaby", name="stop"))
+        self.hush()
+        self._go_dark(now)
+
+    def _go_dark(self, now: float) -> None:
         self.asleep, self._slept_at = True, now
-        self._hush()
+        self.idle_show.clear()
         self._friend, self._outgoing = None, []
         self._subject_at = float("-inf")
         self.counting.clear()
@@ -368,24 +395,27 @@ class StageEngine:
 
     @property
     def day_over(self) -> bool:
-        """The screen is dark with nobody at the keys: the next key starts a new day."""
-        return self.asleep and self.phase == "day"
+        """The screen is dark after a nap: the next key starts a new day. A bedtime's dark is not
+        over until it has been slept out."""
+        return self.asleep and self.night.nap
 
     def start_dark(self, now: float) -> None:
-        """A stage built behind a dark screen: dark at once, until the first key."""
+        """A stage built behind a dark screen: at the dark end of a nap, without a sound."""
         self.last_action_time = now
-        self.fall_asleep(now)
+        self.night.start_dark(now)
+        self._go_dark(now)
 
     def wake(self, now: float) -> bool:
-        """Any raw key. True if the screen was asleep."""
+        """Any raw key-down: the idle show leaves and a nap is over. True if the screen was
+        asleep. The loop calls it before the mapper sees the key, and ``spawn`` calls it again."""
         self.last_action_time = now
         self.key_came_down = True
-        if not self.asleep:
-            return False
-        self.asleep = False
-        log.info("screen woken by a keypress")
-        self.night.wake(now, now - self._slept_at)
-        return True
+        self.idle_show.leave(now)
+        woken, self.asleep = self.asleep, False
+        if woken:
+            log.info("screen woken by a keypress")
+        self.night.wake(now, now - self._slept_at if woken else None)
+        return woken
 
     # ------------------------------------------- asked for by the loop, unused here
 

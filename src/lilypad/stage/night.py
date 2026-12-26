@@ -1,7 +1,9 @@
 """Goodnight: ``day`` -> ``dusk`` -> ``goodnight`` -> ``night``, and the light that goes with it.
 
-The only way forward is that one, and the only way back is a new day: the screen has been black
-for ``rest_minutes``, or the parent holds ``goodnight_combo``.
+The only way forward is that one, and the only way back is a new day. There are two kinds of
+evening. A *nap* begins because nobody has been at the keys, and any raw key-down ends it at once,
+whatever the phase. A *bedtime* is asked for by ``goodnight_combo`` or by ``wind_down_minutes`` of
+play; it ends when the screen has been black for ``rest_minutes``, or the parent holds the combo.
 
 The engine asks for ``grade`` every frame and repaints the page when it changes, at most twice
 a second. ``engine.fall_asleep(now)`` blacks the screen; ``engine.last_friend`` is who sleeps
@@ -10,12 +12,16 @@ on the night page; ``engine.bring(..., sleepy=True)`` brings one on with its eye
 
 from __future__ import annotations
 
+import logging
+
 import pygame
 
-from ..effects.animals import ANIMAL_LETTERS
-from . import cast
+from . import Cue, cast
 from .art import AMBER, MOON, PageGrade
 from .friend import DROP_SECONDS, WORD_FROM, WORD_TO
+from .party import KEY_OF
+
+log = logging.getLogger(__name__)
 
 ENGAGED_SECONDS = 10.0        # play is engaged while the last key was under this long ago
 EXIT_WAIT_SECONDS = 60.0      # waiting for an empty page, before the next exit will do
@@ -39,12 +45,6 @@ NIGHT_TAP_GAIN = 0.5
 DEFAULT_SLEEPER = "sheep"
 
 _ABED = ("goodnight", "night")            # keys only acknowledge
-
-
-def _key_for(name: str) -> str:
-    """A key that brings this friend (the keyboard keeps it softly lit)."""
-    keys = (*ANIMAL_LETTERS, *cast.DINOSAUR_KEYS)
-    return next((key for key in keys if cast.friend_for_key(key) == name), "")
 
 
 def _between(a: PageGrade, b: PageGrade, u: float, *, figures: float) -> PageGrade:
@@ -72,7 +72,9 @@ class Night:
     def _reset(self) -> None:
         """A day that has not been played in yet."""
         self.phase = "day"
+        self.nap = False              # this evening began because nobody was at the keys
         self._since = 0.0             # when this phase began
+        self._dusk_from = self._day   # the light that dusk began in
         self._engaged = 0.0
         self._pressed_at: float | None = None
         self._due_at: float | None = None          # when the play time ran out
@@ -107,6 +109,18 @@ class Night:
         still put it off (``evening`` is False), and then the day goes on."""
         return self.evening or self._notice > 0
 
+    def show_time(self, now: float) -> bool:
+        """Nobody has been at the keys for ``attract_minutes``, and the day goes on."""
+        after = self._cfg.attract_minutes * 60.0
+        return (after > 0 and not self.party_blocked and not self._engine.party
+                and self._engine.idle_seconds(now) >= after)
+
+    def _sunset_due(self, now: float) -> bool:
+        """Nobody has been at the keys for the show and ``night_minutes`` more."""
+        cfg = self._cfg
+        return (cfg.night_minutes > 0 and self._engine.idle_seconds(now)
+                >= (cfg.attract_minutes + cfg.night_minutes) * 60.0)
+
     @property
     def tap_gain(self) -> float:
         """How loud a key's tap is: 1.0 by day, less once keys only acknowledge."""
@@ -119,8 +133,9 @@ class Night:
         if self.phase == "dusk":
             through = min(1.0, max(0.0, (now - self._since) / DUSK_SECONDS))
             step = int(through * GRADE_STEPS)
-        return _between(self._day, self._dusk_end, step / GRADE_STEPS,
-                        figures=FIGURE_LEVELS[sum(step >= at for at in FIGURES_AT)])
+        level = max(FIGURE_LEVELS.index(self._dusk_from.figures), sum(step >= at for at in FIGURES_AT))
+        return _between(self._dusk_from, self._dusk_end, step / GRADE_STEPS,
+                        figures=FIGURE_LEVELS[level])
 
     def _dawning(self, now: float) -> PageGrade:
         """The day's light, or on the way up to it just after a new day began."""
@@ -159,17 +174,30 @@ class Night:
         self._armed, self._combo_since = False, None
         if self.phase == "day":
             self._asked = True                     # a party makes it wait, in ``update``
+        elif self.nap:
+            self.nap = False          # every key went down before the nap began: it is a bedtime
         elif self.phase == "night":
             self._new_day(now)
             self._engine.wake(now)    # the hold may have run out on the black screen
 
-    def wake(self, now: float, slept: float) -> None:
-        """The screen has just been woken after ``slept`` seconds."""
-        if slept >= self._cfg.rest_minutes * 60.0:
+    def wake(self, now: float, slept: float | None) -> None:
+        """A raw key-down. ``slept``: how long the screen had been black, None if it was not."""
+        if self.nap:
+            # The combo stays armed: held on, the keys that ended the nap ask for a bedtime.
+            self._new_day(now)
+        elif slept is None or self.phase != "night":
+            return
+        elif slept >= self._cfg.rest_minutes * 60.0:
             self._new_day(now)
             self._armed = False       # a combo that woke the screen has had its turn
-        elif self.phase == "night":
+        else:
             self._bring_sleeper(now)
+
+    def start_dark(self, now: float) -> None:
+        """The dark end of a nap, without the evening that leads to it."""
+        self._reset()
+        self._enter("night", now)
+        self.nap = True
 
     # ------------------------------------------------------------------- time
 
@@ -185,9 +213,6 @@ class Night:
         elif (not self._engine.asleep
               and now - self._engine.last_action_time >= NIGHT_AWAKE_SECONDS):
             self._engine.fall_asleep(now)
-        if self.phase in ("dusk", "goodnight"):
-            # The ordinary screen sleep must not cut the evening short.
-            self._engine.last_action_time = now
         if self._sleeper is not None:
             self._sleeper.keep(now)
 
@@ -211,9 +236,21 @@ class Night:
             self._begin_dusk(now)
 
     def _begin_dusk(self, now: float) -> None:
+        self.nap = not self._bedtime_due
+        if self.nap:
+            log.info("no keypresses for %.0f s: the sun sets, and any key ends the nap",
+                     self._engine.idle_seconds(now))
+        self._dusk_from = self.grade(now)          # a day may still be dawning
         self._enter("dusk", now)
+        if self._cfg.lullaby:
+            self._engine.emit(Cue("lullaby"))
         if (friend := self._engine.friend_up) is not None:
             friend.doze(DUSK_HOLD, now)     # nothing calls out once the sun starts down
+
+    @property
+    def _bedtime_due(self) -> bool:
+        """The parent has asked, or the play time has run out."""
+        return self._asked or self._due_at is not None
 
     def _dusk_may_begin(self, now: float) -> bool:
         engine = self._engine
@@ -222,7 +259,7 @@ class Night:
         if self._asked:
             return True
         if self._due_at is None:
-            return False
+            return self._sunset_due(now)
         if not engine.subjects():
             return True
         if now - self._due_at < EXIT_WAIT_SECONDS:
@@ -257,13 +294,14 @@ class Night:
     def _bring_sleeper(self, now: float) -> None:
         name = self._engine.last_friend or DEFAULT_SLEEPER
         # The bank says "night night" for it; its own name must not show as it leaves.
-        self._sleeper = self._engine.bring(name, _key_for(name), now, speaks=False, calls=False,
+        self._sleeper = self._engine.bring(name, KEY_OF[name], now, speaks=False, calls=False,
                                            sleepy=True, met=False, word=False)
         self._rose_at = now
 
     def _new_day(self, now: float) -> None:
         light = self.grade(now)                    # what is on the page: the dawn starts there
-        self._engine.clear_page(now)
+        self._engine.emit(Cue("lullaby", name="stop"))
+        self._engine.fresh_page(now)
         self._engine.companions.clear()
         self._engine.companions.asleep = False
         self._reset()

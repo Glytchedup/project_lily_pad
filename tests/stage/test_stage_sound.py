@@ -277,10 +277,12 @@ def test_a_new_day_forgets_presses_and_the_time_they_took(build, rule):
 def loop(_pygame_headless):
     """``loop(script, seconds, **settings)``: when each party began and when its music did, every
     cue, when goodnight was asked for and when dusk began. ``stage_first`` is the loop with
-    ``music.party_show`` off: the stage is updated before the audio is asked for a party."""
+    ``music.party_show`` off: the stage is updated before the audio is asked for a party.
+    ``show`` and ``nap``: seconds with no key before the friends put on their show, and how many
+    more before the sun sets; without them neither comes."""
     def play(script, seconds, *, reward=None, stage_first=False, stall=None, stall_after=0,
-             **settings):
-        cfg = config(**settings)
+             show=0.0, nap=0.0, **settings):
+        cfg = config(attract_minutes=show / 60.0, night_minutes=nap / 60.0, **settings)
         cfg = dataclasses.replace(cfg, music=dataclasses.replace(cfg.music, **(reward or {})))
         with contextlib.chdir(REPO), Room(cfg, seed=1) as own:
             parties, tracks, cues, asked, dusk = [], [], [], [], []
@@ -327,8 +329,13 @@ def loop(_pygame_headless):
                     return call(*args, **kwargs)
                 return wrapped
 
+            track_plays = opened(tracks, music)
+
+            def streams(*args, **kwargs):           # a party's track, or else the lullaby
+                return (track_plays if own.audio.party_active else music)(*args, **kwargs)
+
             own.engine.start_party = opened(parties, start)
-            own.music.play = opened(tracks, music)
+            own.music.play = streams
             heard_order = []                        # cues and track starts, as they happen
             if stall is not None:
                 late, frame_time, begins = [], own._frame_time, own.audio._start_party
@@ -368,15 +375,15 @@ def room(loop):
     return play
 
 
-def test_in_the_loop_a_party_due_in_the_dark_starts_on_the_waking_key(room):
+def test_in_the_loop_a_party_due_in_the_idle_show_starts_with_nobody_at_the_keys(room):
     script = [poke(key, start + 0.7 * i) for start in (1.0, 70.0) for i, key in enumerate("ABCDEFGH")]
-    parties, _ = room([*script, poke("LEFTSHIFT", 260.0)], 262.0, gap=120.0, sleep=60.0)
-    assert len(parties) == 2 and parties[1] == pytest.approx(260.0, abs=0.2)
+    parties, _ = room(script, 262.0, gap=120.0, show=30.0)
+    assert len(parties) == 2 and parties[1] > 70.0 + 0.7 * 7 + 30.0
 
 
-def test_in_the_loop_the_waking_key_can_be_the_eighth_friend(room):
+def test_in_the_loop_the_key_that_ends_the_show_can_be_the_eighth_friend(room):
     script = [poke(key, 1.0 + 0.7 * i) for i, key in enumerate("ABCDEFG")]
-    parties, _ = room([*script, poke("H", 60.0)], 62.0, sleep=30.0)
+    parties, _ = room([*script, poke("H", 60.0)], 62.0, show=30.0)
     assert parties == [pytest.approx(60.0, abs=0.2)]
 
 
@@ -389,9 +396,9 @@ def test_in_the_loop_the_first_friend_of_a_new_day_is_its_first(room):
     assert parties == [pytest.approx(200.0 + 0.7 * 7, abs=0.2)]
 
 
-def test_in_the_loop_a_waking_key_can_complete_the_presses(room):
+def test_in_the_loop_the_key_that_ends_the_show_can_complete_the_presses(room):
     script = [poke("SPACE", at) for at in (1.0, 2.0, 3.0, 60.0)]
-    parties, _ = room(script, 62.0, sleep=30.0,
+    parties, _ = room(script, 62.0, show=30.0,
                       reward=dict(reward_rule="play", reward_presses=4, reward_seconds=600.0))
     assert parties == [pytest.approx(60.0, abs=0.2)]
 
@@ -404,17 +411,17 @@ def test_in_the_loop_goodnight_asked_for_before_the_track_ends_the_party(room):
 
 
 @pytest.mark.parametrize("stage_first", [False, True])
-def test_in_the_loop_a_day_long_sleep_forgets_the_friends_met_before_it(room, stage_first):
+def test_in_the_loop_a_nap_forgets_the_friends_met_before_it(room, stage_first):
     script = [*(poke(key, 1.0 + 0.7 * i) for i, key in enumerate("ABCDEFG")),
               *(poke(key, 100.0 + 0.7 * i) for i, key in enumerate("HABCDEFG"))]
-    parties, _ = room(script, 107.0, sleep=30.0, rest_minutes=0.5, stage_first=stage_first)
+    parties, _ = room(script, 107.0, nap=30.0, stage_first=stage_first)
     assert parties == [pytest.approx(100.0 + 0.7 * 7, abs=0.2)]
 
 
 @pytest.mark.parametrize("stage_first", [False, True])
-def test_in_the_loop_a_day_long_sleep_forgets_the_party_that_was_held(room, stage_first):
+def test_in_the_loop_a_nap_forgets_the_party_that_was_held(room, stage_first):
     script = [poke(key, start + 0.7 * i) for start in (1.0, 70.0) for i, key in enumerate("ABCDEFGH")]
-    parties, _ = room([*script, poke("C", 260.0)], 265.0, gap=120.0, sleep=60.0, rest_minutes=0.5,
+    parties, _ = room([*script, poke("C", 260.0)], 265.0, gap=120.0, nap=60.0,
                       stage_first=stage_first)
     assert len(parties) == 1
 
@@ -589,30 +596,6 @@ def test_music_that_needs_no_change_is_not_logged_and_off_means_no_party(build, 
     meet(audio, 10.0)
     audio.tick(10.0)
     assert audio.party_active == (tunes == "reward")
-
-
-# ------------------------------------------------------------------ sleep
-
-def test_a_short_sleep_timeout_leaves_the_night_page_its_own_time(build):
-    rig = Rig(build(), cfg=stage_config(sleep_timeout=5.0))
-    rig.combo()
-    rig.run_until(lambda: rig.engine.phase == "night" and rig.engine.asleep, 90.0)
-    rig.run(10.0)
-    rig.poke("C")
-    assert not rig.engine.asleep
-    rig.run(19.5)
-    assert not rig.engine.asleep
-    rig.run(1.0)
-    assert rig.engine.asleep
-
-
-def test_by_day_the_screen_sleeps_after_the_sleep_timeout(build):
-    rig = Rig(build(), cfg=stage_config(sleep_timeout=5.0))
-    rig.poke("C")
-    rig.run(4.9)
-    assert not rig.engine.asleep
-    rig.run(0.2)
-    assert rig.engine.asleep
 
 
 # ------------------------------------------------------------------ speech

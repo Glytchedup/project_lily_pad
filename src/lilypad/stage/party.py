@@ -29,8 +29,8 @@ DAISIES_A_BAR = (1, 2)
 _EPSILON = 1e-9
 _KEYS = sorted(KEY_MATRIX)
 #: The key that brings each friend: its letter, or else its function key.
-_KEY_OF = {name: key for keys in (cast.DINOSAUR_KEYS, ANIMAL_LETTERS)
-           for key, name in keys.items()}
+KEY_OF = {name: key for keys in (cast.DINOSAUR_KEYS, ANIMAL_LETTERS)
+          for key, name in keys.items()}
 
 
 class PartyShow:
@@ -216,4 +216,4 @@ class PartyShow:
         on_time = self._due is not None and self._position - self._due < 1.0
         self._due = (self._due if on_time else self._position) + SWAP_BEATS
         if up is None or up.name != name:       # the only friend there is stays on
-            self._bring(name, _KEY_OF[name], now, asked=False)
+            self._bring(name, KEY_OF[name], now, asked=False)
