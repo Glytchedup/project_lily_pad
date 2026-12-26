@@ -41,6 +41,8 @@ class StageEngine:
     # What the classic scene has and the page has not; the main loop asks for each.
     praise = album = attract = storybook = show = parade = None
     blooms: tuple = ()
+    #: What plays while nobody is at the keys (docs/stage/SPEC-16-idle-ladder.md, 16.5).
+    idle_show = None
 
     def __init__(self, size: tuple[int, int], cfg, *, root: Path,
                  rng: random.Random | None = None, lily_seed: int | None = None) -> None:
@@ -363,6 +365,16 @@ class StageEngine:
         self.daisies.clear()
         self.companions.clear()
         self._presses.reset()
+
+    @property
+    def day_over(self) -> bool:
+        """The screen is dark with nobody at the keys: the next key starts a new day."""
+        return self.asleep and self.phase == "day"
+
+    def start_dark(self, now: float) -> None:
+        """A stage built behind a dark screen: dark at once, until the first key."""
+        self.last_action_time = now
+        self.fall_asleep(now)
 
     def wake(self, now: float) -> bool:
         """Any raw key. True if the screen was asleep."""

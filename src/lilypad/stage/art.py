@@ -40,6 +40,7 @@ _DAISIES = ((240, 138, 112), (250, 246, 236), (250, 206, 90))
 PIP_POSES = ("idle", "blink", "cheer")
 LILY_POSES = ("tummy", "wave", "sit", "sit_blink", "cheer")
 DAISY_STEPS = (0.35, 0.70, 1.0)
+SMALL_HEIGHT = 0.20                      # of a small friend in the idle show
 DUCKLING_HEIGHTS = (0.17, 0.14, 0.115)   # for up to five, six to eight, nine and ten
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
@@ -308,6 +309,7 @@ class StageArt:
 
         self._build_page()
         self.heroes = {name: self._hero(name) for name in cast.FRIENDS}
+        self._small = self._build_small()
         self.pip = self._build_pip()
         self.lily = self._build_lily() if lily else {}
         self.pad = self._build_pad()
@@ -524,6 +526,34 @@ class StageArt:
                     eye_y=round(eye_at[1] * size[1]) - ink.y,
                     shut=shut, around=_around(idle.get_size(), [rect for rect, _ in shut]))
 
+    # ----------------------------------------------- the small friends of the idle show
+
+    def _build_small(self) -> dict[str, dict[str, pygame.Surface]]:
+        """Per friend with a ``step`` picture, both small poses on one box: trimmed to the ink of
+        the two together, so they swap in place and the bottom row is the feet."""
+        out = {}
+        for name, row in _table(self._painted, "animals").items():
+            try:
+                files = row["frames"]
+                if name not in cast.FRIENDS or "step" not in files:
+                    continue
+                poses = {pose: _load(self._painted_dir, files[pose]) for pose in ("idle", "step")}
+                ink = _ink(poses["idle"]).union(_ink(poses["step"]))
+                out[name] = {pose: _to_height(_cut(image, ink), self.layout.px(SMALL_HEIGHT))
+                             for pose, image in poses.items()}
+            except _ERRORS as exc:
+                log.warning("No small %s: %s", name, exc)
+        return out
+
+    @property
+    def small_names(self) -> frozenset[str]:
+        """The friends that have small pictures."""
+        return frozenset(self._small)
+
+    def small(self, name: str, pose: str) -> pygame.Surface | None:
+        """A friend's small picture, facing right; ``pose`` is ``"idle"`` or ``"step"``."""
+        return self._small.get(name, {}).get(pose)
+
     # --------------------------------------------------------- the companions
 
     def _build_pip(self) -> dict[str, Sprite]:
@@ -641,6 +671,7 @@ class StageArt:
                            self._disc.image, self._rim.image)),
             "friends": total(s for hero in self.heroes.values()
                              for s in (hero.image, *(patch for _, patch in hero.shut))),
+            "small": total(image for poses in self._small.values() for image in poses.values()),
             "words": total(s.image for s in self._words.values()),
             "companions": total(s.image for s in (*self.pip.values(), *self.lily.values(), self.pad)),
             "props": total(s.image for s in (*(b for steps in self.daisies for b in steps),

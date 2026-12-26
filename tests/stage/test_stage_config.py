@@ -8,7 +8,11 @@ from .conftest import REPO
 
 DEFAULTS = {
     "light": "day",
-    "wind_down_minutes": 10.0,
+    "attract_minutes": 5.0,
+    "night_minutes": 5.0,
+    "attract_calls": True,
+    "lullaby": True,
+    "wind_down_minutes": 0.0,
     "rest_minutes": 30.0,
     "hold_seconds": 6.5,
     "word": True,
@@ -28,7 +32,7 @@ def test_no_experience_table_means_classic(tmp_path):
     assert load(None).experience.mode == "classic"
 
 
-@pytest.mark.parametrize("name, mode", [("config.toml", "stage"), ("config.legacy.toml", "classic")])
+@pytest.mark.parametrize("name, mode", [("config.toml", "shuffle"), ("config.legacy.toml", "classic")])
 def test_the_shipped_configs_pick_their_experience(name, mode):
     assert load(REPO / name).experience.mode == mode
 

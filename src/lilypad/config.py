@@ -109,7 +109,7 @@ class StageConfig:
     night_minutes: float = 5.0         # this much longer with no key and the sun sets; 0 = never
     attract_calls: bool = True         # a friend in the show calls softly now and then
     lullaby: bool = True               # music under the sunset
-    wind_down_minutes: float = 10.0    # engaged play before dusk; 0 = never
+    wind_down_minutes: float = 0.0     # engaged play before a bedtime's dusk; 0 = never
     rest_minutes: float = 30.0         # asleep this long and a new day starts
     hold_seconds: float = 6.5          # a friend stays this long after the last press
     word: bool = True                  # print the friend's name
