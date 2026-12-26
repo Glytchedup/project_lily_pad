@@ -55,7 +55,10 @@ SLACK = 1.0
 EPSILON = 1e-6
 #: The most entries a list or dict may come to hold, unless it was built with more.
 MAX_ENTRIES = 64
-#: Dimmed copies are bounded in bytes, by ``art.py``; there are at most two of each picture.
+#: Dimmed copies are bounded in bytes, by ``art.py``, not in number: a picture can have one per
+#: figure level below full light (four), and about 135 pictures can be dimmed, so at the small
+#: screens of these sessions the bytes alone would let more than 400 copies stay. 400 is above what
+#: the sessions reach in practice, not above that ceiling.
 MAX_KEPT = {"StageArt._tones": 400}
 
 DRAW_EVERY = 11                  # frames; no divisor of a second

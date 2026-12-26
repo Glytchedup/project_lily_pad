@@ -118,11 +118,11 @@ def test_c_the_same_key_again_is_a_peek(stage, again_after):
     down_frame, down = stage.draw(), friend_rect(stage)
     assert stage.engine.friend == "cow" and len(stage.met) == met
 
-    # Eye line 0.045 H above the lip: from the painted canvas (0.648 H tall, feet at the
-    # manifest anchor, 0.015 H below the crest) the slide is this far.
-    row = _manifest()["animals"]["cow"]
-    canvas = 0.648 * H
-    eye_at_rest = 0.665 * H - row["anchor"][1] * canvas + row["eye_at"][1] * canvas
+    # Eye line 0.045 H above the lip: from the painted canvas (the cow's own fit: its height,
+    # and its feet at the manifest anchor that far below the crest) the slide is this far.
+    row, fit = _manifest()["animals"]["cow"], cast.fit_for("cow")
+    canvas = fit.height * H
+    eye_at_rest = (0.65 + fit.sink) * H - row["anchor"][1] * canvas + row["eye_at"][1] * canvas
     slide = (0.65 - 0.045) * H - eye_at_rest
     assert down.top - home.top == pytest.approx(slide, abs=0.02 * H)
 

@@ -8,7 +8,9 @@ import pytest
 from lilypad.stage import cast
 from lilypad.stage.art import StageArt
 from lilypad.stage.daisies import OPEN_SECONDS, Daisies
+from lilypad.stage.friend import PEEK_OVERSHOOT
 from lilypad.stage.layout import Layout
+from lilypad.stage.party import SWAY
 
 from .test_night import STEP, Room
 
@@ -48,6 +50,49 @@ def test_no_bust_ends_in_a_straight_cut_above_the_bank(art, name):
         run = run + 1 if level else int(above)
         longest = max(longest, run)
     assert longest < 0.03 * lay.w
+
+
+def _cut_columns(image):
+    """``(column, row)`` of the lowest ink wherever it is paint and not the dark keyline, along a
+    near-level stretch: the edge a picture was cut at."""
+    solid = pygame.mask.from_surface(image, 127)
+    w, h = solid.get_size()
+    stretches, run = [], []
+    for x in range(w):
+        y = next((y for y in range(h - 1, -1, -1) if solid.get_at((x, y))), None)
+        pale = y is not None and all(sum(image.get_at((x, at))[:3]) > 330 for at in (y, max(0, y - 2)))
+        if run and not (pale and abs(y - run[-1][1]) <= 1):
+            stretches.append(run)
+            run = []
+        if pale:
+            run.append((x, y))
+    stretches.append(run)
+    return [at for stretch in stretches if len(stretch) >= max(6, 0.04 * w) for at in stretch]
+
+
+@pytest.mark.parametrize("pose", ["rest", "pop"])
+@pytest.mark.parametrize("name", ["cow", "duck", "pig", "sheep"])
+def test_no_page_shows_under_a_cut_at_rest_or_at_the_top_of_a_pop(art, name, pose):
+    """Against the bank as painted, its grass gaps included, at every step of the party's sway."""
+    lay, hero = art.layout, art.heroes[name]
+    cut = _cut_columns(hero.image)
+    if name == "cow":                                    # her cut runs through a black patch too
+        solid = pygame.mask.from_surface(hero.image, 127)
+        w, h = solid.get_size()
+        cut += [(x, y) for x in range(w) for y in range(h - 1, h - 4, -1)
+                if solid.get_at((x, y)) and not any(solid.get_at((x, b)) for b in range(y + 1, h))]
+    if name in ("cow", "pig"):
+        assert len(cut) > 0.3 * hero.image.get_width()   # the edge under test was found
+    y = lay.crest() + cast.fit_for(name).sink * lay.h - (lay.px(PEEK_OVERSHOOT) if pose == "pop" else 0)
+    reach = round(SWAY * lay.h)
+    shows = []
+    for sway in range(-reach, reach + 1):
+        at = hero.rect_at(lay.centre_x + sway, y)
+        for x, low in cut:
+            under = at.left + x, at.top + low + 1
+            if under[1] < art.bank_top or art.bank.get_at((under[0], under[1] - art.bank_top)).a < 128:
+                shows.append((sway, under))
+    assert not shows, (len(shows), shows[:5])
 
 
 # ------------------------------------------------------------------- shut eyes

@@ -57,6 +57,10 @@ def test_lily_sits_at_9_5_percent_of_the_width_and_30_percent_high(lay):
     assert lay.lily_height == pytest.approx(324.0)
 
 
+def test_lilys_feet_are_at_95_5_percent_of_the_height(lay):
+    assert lay.lily_at[1] == 1031
+
+
 def test_an_open_daisy_is_8_5_percent_of_the_height(lay):
     assert lay.daisy_height == 92
 
@@ -98,10 +102,10 @@ def test_the_fliers_hover_above_the_grass(name):
     assert cast.fit_for(name).sink == pytest.approx(-0.04)
 
 
-def test_the_pig_is_0_67_high_and_sinks_0_08_to_hide_its_cut():
+def test_the_pig_is_0_67_high_and_sinks_0_09_to_hide_its_cut():
     fit = cast.fit_for("pig")
     assert fit.height == pytest.approx(0.67)
-    assert fit.sink == pytest.approx(0.08)
+    assert fit.sink == pytest.approx(0.09)
 
 
 def test_the_night_word_is_night_night():
