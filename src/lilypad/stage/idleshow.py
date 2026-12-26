@@ -29,7 +29,9 @@ PEEK_SECONDS = 5.0            # before it sinks again
 BREATH = 1.5                  # an empty page between a crosser and a peeker
 FIRST_BREATH = 0.5            # and before the first of a show, or after a friend she called
 
-STEP_SECONDS = 0.5            # from one foot's plant to the next
+# From one foot's plant to the next. A pose is held while the picture glides on, so a longer step
+# has a short-legged friend skate and a much shorter one has it scurry.
+STEP_SECONDS = 0.35
 STRIDE_EASE = 0.5             # how much a walker slows at each plant
 BOB = 0.006                   # these heights are all shares of the screen's
 HOP_SECONDS = 1.0
@@ -186,6 +188,15 @@ class IdleShow:
     def word(self, now: float):
         """The peeker's ``(sprite, alpha 0..1)`` for the bank, or None."""
         return self._peeker.word(now) if self._peeker is not None else None
+
+    def take(self, name: str, now: float) -> Friend | None:
+        """Hand over whoever is looking in, if that is ``name`` and still in view: the press
+        that asks for it is answered by that figure, not by a second one rising on top of it."""
+        looker = self._peeker
+        if looker is None or looker.name != name or looker.gone(now):
+            return None
+        self._peeker = None
+        return looker
 
     # ------------------------------------------------------------------ time
 

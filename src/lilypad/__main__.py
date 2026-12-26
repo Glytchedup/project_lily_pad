@@ -349,6 +349,11 @@ def main(argv: list[str] | None = None) -> int:
                     if woke:
                         audio.narrate("lily_hi", now)
                     audio.notify_activity(now)
+            if getattr(input_backend, "keys_lost", False):
+                # Tapped while a change was being built, and nobody knows which keys they were:
+                # they wake the toy, and nothing more.
+                engine.wake(now)
+                audio.notify_activity(now)
             # Time-based: keys held past the threshold become rainbow comets,
             # and rate-triggered mash mode exits once tapping slows.
             for action in mapper.poll_holds(now):

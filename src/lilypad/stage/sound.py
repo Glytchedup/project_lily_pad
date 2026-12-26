@@ -100,7 +100,20 @@ class _Voice:
                 pass
 
 
-class StageAudio(AudioEngine):
+class SafeCues(AudioEngine):
+    """The classic audio engine, for the stage and the pond alike, on a card that can corrupt a file."""
+
+    def _get(self, name: str):
+        """A cue file that cannot be decoded is silence, logged once."""
+        try:
+            return super()._get(name)
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("sound %s cannot be read (%s)", name, exc)
+            self._sounds[name] = None
+            return None
+
+
+class StageAudio(SafeCues):
     def __init__(self, *args, **kwargs) -> None:
         #: Set by ``runtime.connect``, asked whenever it matters: may a party start now?
         #: "open"; "held" (a black screen by day, or dusk may be about to begin: a party that
@@ -138,15 +151,6 @@ class StageAudio(AudioEngine):
         else:
             self._speech, self._calls = speech, calls
         self._preload()
-
-    def _get(self, name: str):
-        """A cue file that cannot be decoded is silence, logged once: the card can corrupt one."""
-        try:
-            return super()._get(name)
-        except Exception as exc:                    # noqa: BLE001
-            log.warning("sound %s cannot be read (%s)", name, exc)
-            self._sounds[name] = None
-            return None
 
     def _preload(self) -> None:
         """Decode everything a key press can ask for now, so that no press waits for a file."""
@@ -312,11 +316,15 @@ class StageAudio(AudioEngine):
         if not self._lullaby_on:
             return
         self._lullaby_on = False
+        import pygame
         try:
-            import pygame
             pygame.mixer.music.fadeout(LULLABY_FADE_MS)
         except Exception as exc:                    # noqa: BLE001
             log.warning("the lullaby failed to fade (%s)", exc)
+            try:
+                pygame.mixer.music.stop()           # or it would play on, and nobody's to stop
+            except Exception:                       # noqa: BLE001
+                pass
 
     def _party_track(self, now: float) -> None:
         """The track has the stream to itself: whatever is left on it is stopped, not faded, so

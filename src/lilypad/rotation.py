@@ -12,19 +12,22 @@ from __future__ import annotations
 import gc
 import logging
 import math
+import random
 import time
 from pathlib import Path
 from typing import NamedTuple
 
 import pygame
 
-from .audio.engine import PHRASE_WINDOW, AudioEngine
+from .audio.engine import PHRASE_WINDOW
 from .effects import animals, glow, letters
 from .effects.animals import ANIMAL_LETTERS, ANIMAL_VOICES
 from .effects.engine import EffectEngine
 from .effects.layout import layout_for
 from .lighting.base import LightingEngine
 from .stage import runtime
+from .stage.engine import _SEED as STAGE_SEED
+from .stage.sound import SafeCues
 
 log = logging.getLogger(__name__)
 
@@ -33,17 +36,34 @@ log = logging.getLogger(__name__)
 DARK_FIRST = 5.0
 
 
-class PlaygroundAudio(AudioEngine):
+class PlaygroundAudio(SafeCues):
     """Connect the narrator's existing reward event and the actual playing track to the scene."""
 
-    def __init__(self, *args, party_show=True, **kwargs):
+    def __init__(self, *args, party_show=True, dark=False, **kwargs):
+        """``dark``: built behind a dark screen, so ``tunes = "always"`` waits for the first key."""
+        self._dark = dark
         super().__init__(*args, party_show=party_show, **kwargs)
         self._parties = self._alphabets = 0
         self._last_wow = float("-inf")
         self._wow_at = None
         self._letter_cue = (None, float("-inf"))
 
+    def _start_tune(self, loops=-1):
+        if not self._dark:
+            super()._start_tune(loops)
+
+    def _first_key(self):
+        if self._dark:
+            self._dark = False
+            if self.tunes == "always":
+                self._start_tune()
+
+    def notify_activity(self, now):
+        self._first_key()
+        super().notify_activity(now)
+
     def on_action(self, action):
+        self._first_key()               # any action wakes the pond, a held key let go included
         super().on_action(action)
         if action.kind == "letter":
             self._letter_cue = (ANIMAL_LETTERS.get(action.letter.upper()), self._clock())
@@ -163,6 +183,10 @@ class Turns:
         self._takes_turns = runtime.rotates(cfg)
         self._dark_since: float | None = None
         self._changed = False                   # in this darkness, already
+        # One stage goes on where the last one left off: the same source of chance (or every
+        # stage would play the first one's show again), the friends met, and the last of them.
+        self._rng = random.Random(STAGE_SEED)
+        self._friends: tuple[list[str], str | None] = [], None
         if self._takes_turns:
             if cfg.stage.night_minutes <= 0:
                 log.info("the stage never goes dark (stage.night_minutes = 0): the pond gets no turn")
@@ -200,7 +224,8 @@ class Turns:
         cfg, engine, audio = self._cfg, None, None
         try:
             if staged:
-                engine = runtime.build_engine(self._size, cfg, root=self._root)
+                engine = runtime.build_engine(self._size, cfg, root=self._root, rng=self._rng)
+                engine.friends_met, engine.last_friend = self._friends
                 lighting = runtime.build_lighting(self._device(), cfg)
             else:
                 engine = EffectEngine.from_config(self._size, cfg, root=self._root,
@@ -214,7 +239,7 @@ class Turns:
                 audio = runtime.build_audio(cfg, kiosk=self._kiosk)
                 runtime.connect(engine, audio)
             else:
-                audio = _pond_audio(cfg, kiosk=self._kiosk)
+                audio = _pond_audio(cfg, kiosk=self._kiosk, dark=dark)
             self._join(engine, audio)
             if dark:
                 # Asked for here, after the build: how long that took is not time spent asleep.
@@ -288,6 +313,8 @@ class Turns:
         The lighting wrapper is dropped, not closed: closing it would close the device."""
         on, self._on = self._on, None
         if on is not None:
+            if on.staged:
+                self._friends = list(on.engine.friends_met), on.engine.last_friend
             on.audio.close()
             on.engine.close()
         del on
@@ -328,7 +355,7 @@ def _darken(engine, staged: bool, now: float) -> None:
     engine.last_action_time = -math.inf if engine.sleep_timeout > 0 else math.inf
 
 
-def _pond_audio(cfg, *, kiosk: bool) -> PlaygroundAudio:
+def _pond_audio(cfg, *, kiosk: bool, dark: bool) -> PlaygroundAudio:
     a, m = cfg.audio, cfg.music
     installed = Path("/opt/lilypad")
     return PlaygroundAudio(
@@ -339,4 +366,5 @@ def _pond_audio(cfg, *, kiosk: bool) -> PlaygroundAudio:
         fade_after=m.fade_after, reward_seconds=m.reward_seconds, reward_presses=m.reward_presses,
         reward_window=m.reward_window, reward_rule=m.reward_rule, reward_animals=m.reward_animals,
         reward_min_gap=m.reward_min_gap, bundled_tracks=m.bundled_tracks,
-        reward_source=m.reward_source, party_volume=m.party_volume, party_duck=m.party_duck)
+        reward_source=m.reward_source, party_volume=m.party_volume, party_duck=m.party_duck,
+        dark=dark)

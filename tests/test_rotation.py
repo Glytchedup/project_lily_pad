@@ -14,9 +14,11 @@ import hashlib
 import json
 import logging
 import os
+import random
 import subprocess
 import sys
 import time
+import wave
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +39,7 @@ from lilypad.input.base import KeyEvent  # noqa: E402
 from lilypad.input.mapper import Action, classify  # noqa: E402
 from lilypad.lighting.base import LightingBackend  # noqa: E402
 from lilypad.stage import runtime  # noqa: E402
+from lilypad.stage.engine import _SEED  # noqa: E402
 
 EXIT_COMBO = ("LEFTSHIFT", "RIGHTSHIFT", "BACKSPACE")
 QUIET = 2.0                 # a stand-in engine goes dark after this long without a key
@@ -91,7 +94,7 @@ class Keyboard:
     def __init__(self, house, script):
         self.house, self.script = house, script(house)
         self.held, self.waiting = set(), []
-        self.quit_requested = False
+        self.quit_requested = self.keys_lost = False
         self.starts = self.stops = 0
         self.stopped_early = False
 
@@ -150,6 +153,8 @@ class Engine:
         self.quiet_since = time.monotonic()
         self.steps, self.frame_times, self.actions, self.woken, self.comets = [], [], [], 0, set()
         self.on_animal = None
+        if staged:                              # the pond has neither
+            self.friends_met, self.last_friend = [], None
 
     @property
     def day_over(self):
@@ -177,6 +182,9 @@ class Engine:
         self.actions.append((action.kind, action.key))
         if action.kind == "letter":
             self.on_animal(f"{action.key} animal", now)
+            if self.staged:
+                self.friends_met.append(action.key)
+                self.last_friend = action.key
 
     def update(self, dt, now):
         self.steps.append(dt)
@@ -241,6 +249,8 @@ class House:
         self.during_build = []                  # called in the middle of the next build
         self.boards_asleep = []                 # was each new board dark when it was handed over?
         self.latest = []                        # the frames of the engine built last
+        self.chances = []                       # each stage's source of chance, and its state then
+        self.ponds_dark = []                    # was each pond's sound told that it is dark?
 
     # what the script sees
 
@@ -328,11 +338,20 @@ def play(tmp_path, monkeypatch):
             house.lily_seed = lily_seed
             return engine(False)
 
-        monkeypatch.setattr(runtime, "build_engine", lambda size, cfg, *, root: engine(True))
+        def stage_engine(size, cfg, *, root, rng):
+            house.chances.append((rng, rng.getstate()))
+            rng.random()
+            return engine(True)
+
+        def pond_audio(cfg, *, kiosk, dark):
+            house.ponds_dark.append(dark)
+            return audio(False)
+
+        monkeypatch.setattr(runtime, "build_engine", stage_engine)
         monkeypatch.setattr(runtime, "build_audio", lambda cfg, *, kiosk: audio(True))
         monkeypatch.setattr(runtime, "connect", lambda engine, audio: None)
         monkeypatch.setattr(rotation.EffectEngine, "from_config", pond_engine)
-        monkeypatch.setattr(rotation, "_pond_audio", lambda cfg, *, kiosk: audio(False))
+        monkeypatch.setattr(rotation, "_pond_audio", pond_audio)
 
         def device(name):
             order.append("device")
@@ -586,6 +605,37 @@ def test_the_lights_stay_dark_and_the_device_stays_open(play):
     assert house.device.closed == 1
 
 
+# ------------------------------------------------------------- what one stage leaves the next
+
+def test_a_stage_goes_on_where_the_one_before_it_left_off(play):
+    def script(house):
+        for key, met in (("G", ["G"]), ("H", ["G", "H"]), ("J", ["G", "H", "J"])):
+            assert house.engine.friends_met == met[:-1]
+            assert house.engine.last_friend == (met[-2] if met[:-1] else None)
+            yield from house.tap(key)
+            assert house.engine.friends_met == met
+            yield from house.until_changed()             # the pond
+            yield from house.tap("A")
+            yield from house.until_changed()
+
+    house = play(script)
+    (rng, first), *later = house.chances
+    assert first == random.Random(_SEED).getstate()      # as a stage that is alone begins
+    assert len(later) == 3 and all(chance is rng for chance, _ in later)
+    assert len({state for _, state in house.chances}) == 4
+    assert house.left_over == []
+
+
+def test_a_stage_built_again_after_a_failure_keeps_its_friends(play):
+    def script(house):
+        yield from house.tap("G")
+        yield from house.until_dark()
+        yield from house.wait(rotation.DARK_FIRST + 1)
+        assert house.staged and house.engine.friends_met == ["G"] and house.engine.last_friend == "G"
+
+    assert play(script, failing={"pond engine": 1}).built == ["stage", "stage"]
+
+
 # ---------------------------------------------------------------------- the time a build takes
 
 def test_the_time_a_build_took_belongs_to_no_frame(play):
@@ -642,6 +692,124 @@ def test_a_key_held_across_the_change_comes_up_as_itself(play):
         assert house.engine.letters() == ["K"]
 
     play(script)
+
+
+@pytest.mark.parametrize("turn", [1, 2])
+def test_taps_that_nobody_can_name_still_wake_the_toy(play, turn):
+    """More of them than the keyboard's queue holds, all while the change was being built."""
+    def script(house):
+        for _ in range(turn - 1):
+            yield from house.until_changed()
+            yield from house.tap("A")
+        yield from house.until_changed()
+        assert house.engine.asleep
+        house.keyboard.keys_lost = True
+        yield
+        house.keyboard.keys_lost = False
+        yield
+        assert house.engine.woken == 1 and not house.engine.asleep and house.engine.actions == []
+
+    assert play(script).summary is None
+
+
+# ------------------------------------------------------------------------- the pond's sound
+
+@pytest.fixture
+def pond(tmp_path, monkeypatch):
+    """``pond(dark=..., voice=...)``: the pond's real sound, as ``Turns`` builds it around a stand-in
+    engine, with short cues of the test's own and ``music.tunes = "always"``."""
+    from lilypad.audio.music import NOTE_MIDIS
+    from lilypad.audio.synth import CUE_VERSION
+    from lilypad.audio.tunes import TUNE_NAMES
+    sounds = tmp_path / "assets" / "sounds" / "generated"
+    (sounds / "voice").mkdir(parents=True)
+    (sounds / "cues.version").write_text(str(CUE_VERSION), encoding="ascii")
+    cues = {"pop", "boing", "whoosh", "boom", "sparkle", "drum", "roar", "chord", "chord_mash",
+            "celebration", *animals.ANIMAL_VOICES.values(), *(f"tune_{tune}" for tune in TUNE_NAMES),
+            *(f"note_{midi}" for midi in NOTE_MIDIS), *(f"chime{i}" for i in range(6)),
+            *(f"count_{i}" for i in range(10)), *(f"voice/{i}" for i in range(1, 11)),
+            *(f"voice/{chr(i)}" for i in range(ord("A"), ord("Z") + 1))}
+    for name in cues:
+        with wave.open(str(sounds / f"{name}.wav"), "wb") as clip:
+            clip.setparams((2, 2, 22050, 0, "NONE", "not compressed"))
+            clip.writeframes(bytes(4 * 22050 // 10))
+    monkeypatch.chdir(tmp_path)
+    house = House(SimpleNamespace(now=0.0), 0.0)
+    monkeypatch.setattr(rotation.EffectEngine, "from_config",
+                        lambda *args, **kwargs: Engine(house, False))
+    built = []
+
+    def make(*, dark, voice="narrator"):
+        cfg = config.load(_config(tmp_path, more='[music]\ntunes = "always"\n'
+                                                 f'[audio]\nvoice = "{voice}"\n'))
+        turns = rotation.Turns(cfg, (160, 90), root=None, kiosk=False, lighting="mock",
+                               play=SimpleNamespace(on_animal=lambda name, now: None))
+        built.append(turns._build(False, dark=dark))
+        return built[-1].audio
+
+    yield SimpleNamespace(make=make, sounds=sounds)
+    pygame.mixer.init()
+    pygame.mixer.stop()
+    pygame.mixer.music.stop()
+    pygame.mixer.music.unload()
+    pygame.mixer.set_reserved(0)
+
+
+def _music():
+    return pygame.mixer.music.get_busy()
+
+
+def test_the_ponds_endless_tune_starts_at_once_in_the_light(pond):
+    pond.make(dark=False)
+    assert _music()
+
+
+@pytest.mark.parametrize("wakes", [
+    lambda audio: audio.notify_activity(2.0),                       # any key, a lone Shift too
+    lambda audio: audio.on_action(Action("hold_end", key="K")),     # a held key that comes up
+], ids=["key", "release"])
+def test_a_pond_built_in_the_dark_keeps_its_endless_tune_for_the_first_key(pond, wakes):
+    audio = pond.make(dark=True)
+    for i in range(20):
+        audio.tick(1.0 + i / 20)
+        audio.set_idle(False)
+    assert not _music()
+    wakes(audio)
+    assert _music()
+    playing = audio._tune_index
+    audio.on_action(classify("G"))
+    audio.notify_activity(2.1)
+    assert audio._tune_index == playing, "started once"
+
+
+def test_only_a_pond_built_in_the_dark_is_told_so(play):
+    def script(house):
+        if not house.staged:
+            return
+        yield from house.until_changed()
+
+    assert play(script, mode="classic").ponds_dark == [False]
+    assert play(script).ponds_dark == [True]
+
+
+@pytest.mark.parametrize("voice", ["narrator", "espeak"])
+def test_sounds_the_card_has_corrupted_do_not_stop_the_pond(pond, caplog, voice):
+    """Every file at once, and every key, as if each were the one that wakes it."""
+    for path in pond.sounds.rglob("*.wav"):
+        path.write_bytes(path.read_bytes()[:20])
+    audio = pond.make(dark=True, voice=voice)
+    keys = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "SPACE", "ENTER", "UP", "ESC", "F1", "F7", "MUTE",
+            "DELETE", "KP5", "F13"]
+    actions = [*map(classify, keys), Action("mash_start"), Action("chord", key="H", keys=("G", "H"))]
+    for _ in range(2):
+        for action in actions:
+            audio.on_action(action)
+            audio.notify_activity(1.0)
+            audio.tick(1.0)
+    audio.storybook_shown("G", "giraffe", "press")
+    audio.on_celebration()
+    told = [r.getMessage() for r in caplog.records if "cannot be read" in r.getMessage()]
+    assert told and len(told) == len(set(told)), "each is logged once"
 
 
 # ----------------------------------------------------------------------------- ways out
@@ -915,8 +1083,9 @@ class _Rooms:
         animal_art.set_art_mode(self.cfg.effects.animal_art, root=root)
         critter.set_pip_art(self.cfg.effects.pip_art, root=root)
         play = SimpleNamespace(on_animal=lambda name, now: None)
-        self.turns = rotation.Turns(self.cfg, self.screen.get_size(), root=root, kiosk=False,
-                                    lighting="mock", play=play)
+        self.new_turns = lambda: rotation.Turns(self.cfg, self.screen.get_size(), root=root,
+                                                kiosk=False, lighting="mock", play=play)
+        self.turns = self.new_turns()
 
     def frames(self, engine, now, count=40, dt=1 / 20):
         """A letter, and what the screen showed after it."""
@@ -943,6 +1112,8 @@ def _parts(folder: Path) -> dict:
     rooms.turns.change()
     # A stage that was built dark wakes into a dawn or not as it likes: compare like with like.
     rooms.turns._put_away()
+    rooms.turns.close()
+    rooms.turns = rooms.new_turns()     # whose first stage starts from the same chance, too
     stages.append(rooms.frames(rooms.turns.start().engine, 5000.0))
     found["stage_frames"] = stages
     rooms.turns.close()

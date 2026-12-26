@@ -6,19 +6,24 @@ letters, count-along shapes, confetti, fireworks, a bouncing frog — and the
 keyboard's own RGB lights react with ripples and rainbows. The toddler cannot
 exit the app, reach the OS, or trigger anything unexpected.
 
-There are **two experiences**, set by `[experience] mode`. The shipped `config.toml`
-starts the **stage**: a daylight page from a board book where one key brings one large
-friend, its name printed and spoken, its own sound, then quiet. The same key again plays
-peekaboo, a digit counts ducklings, and after about ten minutes of play the sun sets and
-the page says night night. Every key still opens a daisy, and a palm slap gets one soft
-answer. Eight different animals earn a party: the narrator says so, the song follows, and
+There are **two experiences**, and the shipped `config.toml` lets them take turns
+(`[experience] mode = "shuffle"`). It starts on the **stage**: a daylight page from a board
+book where one key brings one large friend, its name printed and spoken, its own recorded
+call, then quiet. The same key again plays peekaboo and a digit counts ducklings. Every key
+opens a daisy, and a palm slap gets one soft answer.
+
+With nobody at the keys for 5 minutes, small friends walk and fly across the page to say
+they are still here. After 5 more the sun sets to a lullaby, the page says night night and
+the screen goes dark. **Any key brings the day back at once**, and does its normal thing.
+Each time the screen goes dark like that, the stage and the pond change places behind it.
+ Eight different animals earn a party: the narrator says so, the song follows, and
 the friends met take turns dancing. From sunset on no party starts; one earned while the
 screen is black by day waits for the next key.
 A new day starts the count towards a party again.
 
-**Classic** (`mode = "classic"`) is the busy pond, and the list below, *The sound* and *The
-pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
-add the line. The stage is unverified on device.
+**Classic** (`mode = "classic"`, and the pond's turn in `shuffle`) is the busy pond, and the
+list below, *The sound* and *The pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
+add the `[experience]` table. The stage is unverified on device.
 
 - **Letters** → giant colored letter + burst + **an animal for every letter** (+ spoken letter)
 - **Numbers** → that many shapes pop in, count-along (+ spoken number)
@@ -36,7 +41,8 @@ progress bar appears bottom-right while you hold. The app exits cleanly and
 stays exited until you `sudo systemctl start lilypad` (or reboot).
 
 **Goodnight gesture (stage only): hold BOTH Shifts + Enter for 2 seconds.** It starts
-the sunset early, or a new day once it is night. A party already playing its song
+a bedtime sunset, or a new day once it is night. A bedtime stays: keys only show the
+sleeping page until the screen has been dark for `stage.rest_minutes` (30). A party already playing its song
 finishes first; one whose song has not started yet ends there, without its closing line.
 
 Docs: [RESEARCH.md](RESEARCH.md) · [PLAN.md](PLAN.md) · [BOM.md](BOM.md) ·
@@ -219,10 +225,14 @@ classic pond. On the stage:
 
 | Setting | Default | Notes |
 |---|---|---|
-| `experience.mode` | `"classic"` if the line is absent; `"stage"` in the shipped `config.toml` | `stage` \| `classic` |
+| `experience.mode` | `"classic"` if the line is absent; `"shuffle"` in the shipped `config.toml` | `shuffle` (the two take turns) \| `stage` \| `classic` |
 | `stage.light` | `"day"` | `day` \| `moon` (the moonlit page from the start) |
-| `stage.wind_down_minutes` | `10.0` | engaged play before the sunset; `0` = never |
-| `stage.rest_minutes` | `30.0` | how long the screen must sleep before a new day |
+| `stage.attract_minutes` | `5.0` | minutes with no key before the friends' small show; `0` = no show |
+| `stage.night_minutes` | `5.0` | minutes more with no key before the sunset any key ends; `0` = never, and then `shuffle` never leaves the stage |
+| `stage.attract_calls` | `true` | a friend in the show calls softly now and then |
+| `stage.lullaby` | `true` | music under the sunset |
+| `stage.wind_down_minutes` | `0.0` | engaged play before a bedtime sunset; `0` = never |
+| `stage.rest_minutes` | `30.0` | how long a bedtime's dark lasts before a key starts a new day |
 | `stage.hold_seconds` | `6.5` | how long a friend stays after the last press |
 | `stage.word` | `true` | print the friend's name |
 | `stage.goodnight_combo` | `["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]` | parent's goodnight / new-day gesture; at least 2 different keys, named as in `escape.combo` (a misspelled name never matches) |
@@ -247,7 +257,7 @@ classic pond. On the stage:
 | `escape.combo` | both Shifts + Backspace | evdev key names |
 | `escape.hold_seconds` | `5.0` | |
 | `display.idle_timeout` | `60` | seconds until the attract animation |
-| `display.sleep_timeout` | `300` | seconds until the screen goes black; `0` = never |
+| `display.sleep_timeout` | `300` | seconds until the pond's screen goes black; `0` = never, and then `shuffle` never leaves the pond. The stage does not read it |
 | `effects.animal_art` | `"painted"` | `painted` \| `traced` \| `drawn`; overrides `silhouettes` |
 | `effects.silhouettes` | `true` | traced-outline art for all 26 side-on animals; `false` = the older drawn versions |
 | `effects.pip_art` / `effects.fx_style` | `"painted"` | `painted` or `drawn` Pip; `painted` or `glow` particles |

@@ -273,11 +273,14 @@ class StageEngine:
               sleepy: bool | None = None, met: bool = True, word: bool | None = None) -> Friend:
         """Bring a friend up. ``met=False`` when no press asked for it, so it is not counted."""
         self.take_stage(now)
+        looker = self.idle_show.take(name, now)
         self._friend = Friend(
             name, key, self.art, now, hold=self.night.hold_seconds, emit=self.emit,
             name_seconds=lambda n: self.name_seconds(n), voice_seconds=lambda n: self.voice_seconds(n),
             sleepy=self.night.sleepy if sleepy is None else sleepy,
             speaks=speaks, calls=calls, word=self.show_word if word is None else word)
+        if looker is not None:
+            self._friend.come_again(looker, now)
         if met:
             self.last_friend = name
             if name not in self.friends_met:

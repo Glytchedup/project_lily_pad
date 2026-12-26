@@ -1,6 +1,6 @@
 # SPEC 16: the idle ladder, the show, and taking turns (Dave, 2026-12-25)
 
-This section is the contract for four builders working at the same time. It adds to SPEC
+This section is the contract for the idle ladder, the show and taking turns. It is built. It adds to SPEC
 sections 1 to 15 (`docs/stage/SPEC.md`);
 where the two disagree, this section wins.
 
@@ -76,7 +76,8 @@ Purpose: tell a child across the room that the friends are still here. It is cal
 look at at a time, slow, mostly silent. It is the stage's own form of the pond's running animals.
 
 - **Crossers.** A small friend crosses the page along the far side of the bank's crest, feet in
-  the grass (drawn before the bank), in the direction its picture faces. Its idle and step
+  the grass (drawn before the bank), in the direction its picture faces. Beside the bank, where its
+  edge falls to the water, the way goes on along the painted far shore. Its idle and step
   pictures alternate at its footfalls; a hopper hops, a flyer crosses the sky above the bank.
   The next sets out when the one before is about two thirds across, so two at most are in view.
 - **Peekers.** Every few crossings one friend rises at full size in front of the sun, as if its
@@ -84,7 +85,8 @@ look at at a time, slow, mostly silent. It is the stage's own form of the pond's
   `attract_calls` it gives its own sound softly. It stays about 5 s and sinks. The four busts
   (cow, duck, pig, sheep), the swimmers and any friend with no small pictures only ever peek.
 - **Order.** A seeded shuffle of the whole cast, friends met this session first.
-- **A key.** Every show figure drops behind the bank within `DROP_SECONDS`.
+- **A key.** Every show figure drops behind the bank within `DROP_SECONDS`. If the key is that of the
+  friend looking in, the same figure drops out of sight and comes up again as the pressed friend.
 - **Lily and Pip** keep their own small rest moves.
 
 The builder films it (`tools/art/filmstrip.py`) and looks at the frames before calling it done.
@@ -98,12 +100,18 @@ The builder films it (`tools/art/filmstrip.py`) and looks at the frames before c
   the stage); in the pond, `engine.asleep`.
 - Kept across a change: the display, the input backend (the keyboard grab is never released),
   the lighting backend (the device stays open; only the wrapper changes), `PlayStats` and its
-  `ComboFilter`, the key mapper, the escape hatch.
+  `ComboFilter`, the key mapper, the escape hatch. A stage also hands the next one its source of
+  chance, the friends met and the last friend.
+- Keys go unread during a build. Afterwards a key still down acts, and lost taps wake the toy. A
+  goodnight combo pressed during a build must be let go and pressed again.
 - A change that fails is logged; the app builds the experience it had again and stops taking
   turns for this run. If that fails too it raises, and systemd restarts the service.
 - Memory: the pond's caches stay loaded between turns. Measured on Linux at 1920x1080 with
   `docs/stage/handover/spike.py`:
-  resident memory levels at about 315 MB after the first full cycle and stays there.
+  resident memory levels after the first full cycle and stays there: about 340 MB on the stage's turns
+  and 320 MB on the pond's, with the show's small pictures and the recorded calls loaded.
+- A change waits until the screen has been dark for 5 s (`rotation.DARK_FIRST`), so a child who comes
+  straight back is answered at once and not after a build.
 
 ## 16.7 Contracts between the builders' modules
 
@@ -112,6 +120,7 @@ The builder films it (`tools/art/filmstrip.py`) and looks at the frames before c
 | flow | `StageEngine.day_over -> bool` | the screen is dark after a nap; a key will start a new day |
 | flow | `StageEngine.start_dark(now)` | put a freshly built stage straight into a nap's dark night |
 | flow | `StageEngine.idle_show` | the show object; `StageEngine.attract` stays `None` |
+| flow | `StageEngine.show_key -> str or None` | the key of the friend the show brought on last, for the lights |
 | flow | `Cue("voice", name=..., gain=0.35)` | a show friend's soft call |
 | flow | `Cue("lullaby")`, `Cue("lullaby", name="stop")` | rule 8 |
 | art | `StageArt.small(name, pose) -> Surface or None` | a friend's small picture; `pose` is `"idle"` or `"step"`; `None` if it has none |
@@ -120,6 +129,6 @@ The builder films it (`tools/art/filmstrip.py`) and looks at the frames before c
 | sound | `calls/<friend>` in the voice kit | the friend's recorded call; the synth cue in `ANIMAL_VOICES` is the fallback |
 | sound | `StageAudio.voice_seconds(name)` | the length of whichever sound will play |
 
-Files that the orchestrator supplies later, which code must work without:
+Files that code must work without:
 `src/lilypad/assets/voice/calls/<friend>.ogg` (30 friends) and
 `src/lilypad/assets/voice/night/lullaby.ogg` (about 80 s, streamed, never decoded whole).

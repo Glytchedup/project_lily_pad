@@ -198,6 +198,7 @@ class Night:
         self._reset()
         self._enter("night", now)
         self.nap = True
+        self._armed = False           # keys held down since before this stage was built ask nothing
 
     # ------------------------------------------------------------------- time
 

@@ -6,6 +6,21 @@ pre-1.0, so everything lands under Unreleased until first on-device verification
 
 ## [Unreleased]
 
+### Added (2026-12-26, the toy never stops answering; exploratory branch `explore/toddler-first-redesign`)
+Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D49 to D52.
+
+- **An idle show instead of a dead page.** After `stage.attract_minutes` (5) with no key, small friends walk, hop and fly across the page along the bank, and now and then one looks in at full size with its word. The narrator stays silent; with `stage.attract_calls` a friend calls softly, at most once in 45 s. Any key sends them behind the bank and does its normal thing.
+- **Night night instead of the black screen.** After `stage.night_minutes` (5) more with no key the sun sets, the page says "night night" and the screen goes dark. This is a nap: any key-down, a lone Shift too, ends it at any point, the light comes back, and that same press acts. The stage no longer reads `display.sleep_timeout`.
+- **A bedtime is still a bedtime.** An evening the parent asks for (both Shifts + Enter, 2 s) keeps its `stage.rest_minutes`. Play no longer ends by itself: `stage.wind_down_minutes` is now 0 by default.
+- **The stage and the pond take turns.** `[experience] mode = "shuffle"`, the shipped setting, changes one for the other each time the screen has been dark for 5 s after a nap (or the pond's own sleep). The keyboard grab, the display, the lighting device and the play card's statistics carry on; the waking key lands on the new one. If one cannot be built, the other keeps its place.
+- **A recorded call for each of the 30 friends**, replacing the synthesised cue on the stage (which stays as the fallback), and **a lullaby** of 83 s under the sunset. AI-generated, chosen by a listening model and a level check, credited in `assets/voice/CREDITS.md`. The pond keeps its synthesised calls.
+- **Tools.** Film scenarios `show` and `nap`; `lilypad.bench --scenario show`; `tools/art/sfx.py` (buys one sound take through the spend ledger) and `tools/art/hear.py` (asks a listening model what a clip sounds like).
+
+### Fixed (2026-12-26)
+- **Keys pressed while nobody reads the keyboard** (the seconds a change-over takes, any long stall). The kernel throws its queue of 64 events away when it fills, and a held key fills it in under a second. The Pi's keyboard backend now asks the device what is down and catches up, so a key held through it acts and the parent's exit combo counts. When taps are lost beyond telling which keys they were, they still wake the toy.
+- A damaged sound cue is silence in the pond too; it used to end the app. `escape.hold_seconds = 0` no longer does.
+- Nine of the stage kit's `step` pictures had a flat cut where two paintings had been joined; the stage pack now mends the join. The classic pond's own `step` pictures (`assets/painted`) still have it.
+
 ### Added (2026-12-25, the stage; exploratory branch `explore/toddler-first-redesign`)
 Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D45 to D48.
 

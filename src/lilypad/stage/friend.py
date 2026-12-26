@@ -88,6 +88,14 @@ class Friend:
 
     # --------------------------------------------------------------- requests
 
+    def come_again(self, looker: Friend, now: float) -> None:
+        """It was already looking in when its key came: from where that figure stands, out of
+        sight and up again, so that the press is seen to be answered. Mostly out of sight as it
+        is, it only comes up."""
+        self._moved_at, self._from = now, looker._offset(now)
+        self._move = "dive" if 2 * self._from < self._depth else "rise"
+        self._fade = (now, looker.word_alpha(now), now + 0.15, 1.0)
+
     def speaking_until(self, until: float) -> None:
         """Treat it as speaking until then: its own key only gets a nod, and if it was on its
         way down it comes back without a word."""
@@ -113,7 +121,7 @@ class Friend:
             self._pop(now)
         elif self._move == "up":
             pass                                          # already popping: that is the answer
-        elif self.sleepy or self.busy(now) or self._move == "rise":
+        elif self.sleepy or self.busy(now) or self._move in ("dive", "rise"):
             self.dip(now)
         else:
             self._go("down", now)
@@ -152,7 +160,9 @@ class Friend:
 
     def update(self, now: float) -> None:
         since = now - self._moved_at
-        if self._move == "rise" and since >= RISE_SECONDS:
+        if self._move == "dive" and since >= DROP_SECONDS:
+            self._go("rise", now)
+        elif self._move == "rise" and since >= RISE_SECONDS:
             self._go("rest", now)
         elif self._move == "down" and since >= PEEK_DOWN:
             self._go("wait", now)
@@ -175,6 +185,9 @@ class Friend:
 
     def _offset(self, now: float) -> float:
         t = max(0.0, now - self._moved_at)
+        if self._move == "dive":
+            u = min(1.0, t / DROP_SECONDS)
+            return self._from + (self._depth - self._from) * u * u
         if self._move == "rise":
             return self._from * (1.0 - _ease_out(min(1.0, t / RISE_SECONDS)))
         if self._move == "down":

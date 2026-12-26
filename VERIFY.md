@@ -309,13 +309,15 @@ audio. `kill -USR1` produced `/run/lilypad/frame.png`, showing the painted pond,
 
 ## 7d. The stage
 
-The shipped `config.toml` sets `[experience] mode = "stage"`, but `install.sh` keeps an
+The shipped `config.toml` sets `[experience] mode = "shuffle"` (it starts on the stage), but `install.sh` keeps an
 existing `/etc/lilypad/config.toml`. Nothing here has run on a Pi yet. Where a number is
 given it is a starting guess, not a measurement: record the real one and fix this file.
 
 **Turning it on**
-- [ ] `/etc/lilypad/config.toml` has `[experience]` with `mode = "stage"` (add it on a Pi
-      that is already set up; unlock the card first if the overlay is on), then restart.
+- [ ] `/etc/lilypad/config.toml` has `[experience]` with `mode = "shuffle"`, and `[stage]`
+      with the new keys (add them on a Pi that is already set up; unlock the card first if the
+      overlay is on). A config from an earlier copy of this branch has `wind_down_minutes = 10.0`:
+      set it to `0.0`, or play still ends in a bedtime. Then restart.
       The daylight page appears, and the journal has a `stage ready at 1920x1080` line with
       no `Ignoring ...`, `No painted ...` or `No stage Pip` warnings.
 
@@ -359,18 +361,39 @@ given it is a starting guess, not a measurement: record the real one and fix thi
       The closing line follows the song.
 - [ ] While the party line sounds, a letter brings its friend without a word and a digit only
       opens its daisy and taps.
-- [ ] A held party. The shipped timings cannot reach it (the 120 s gap ends before the 300 s
-      screen sleep), so stop the service and run with a temporary copy of the config that has
-      `music.reward_animals = 2` and `display.sleep_timeout = 30`
-      (`sudo /opt/lilypad/venv/bin/python -m lilypad --kiosk --config /tmp/held.toml`). Meet 2
-      animals and let that party finish, meet 2 different animals straight away, and leave the
-      keyboard until 2 minutes after the first party ended. The screen stays black and silent; Space wakes it
-      and the party starts. Exit with the escape
-      combo, then `sudo systemctl start lilypad`.
 
 **Keyboard lights**
 - [ ] Steady dim cream at rest; coral on a pressed key, fading; the friend's key stays
       softly lit; amber at dusk; off at goodnight and while the screen sleeps.
+
+**Nobody at the keys**
+For quick runs, stop the service and use a temporary copy of the config with
+`stage.attract_minutes = 0.5`, `stage.night_minutes = 0.5` and `display.sleep_timeout = 30`
+(`sudo /opt/lilypad/venv/bin/python -m lilypad --kiosk --config /tmp/idle.toml`).
+- [ ] The show: small friends cross without stutter, feet in the grass, and one looks in now and
+      then with its word. A soft call now and then would not startle anybody. Only the show friend's key
+      glows, softly.
+- [ ] A key during the show drops its figures and brings that key's friend, name and call, at once.
+- [ ] The sunset's lullaby is quiet and gentle on the real speakers, and is silent by the black screen.
+- [ ] A key at sunset, at "night night", during the fade and on the black screen each brings the day
+      back and that key's friend, once. So does a lone Shift, without a friend.
+- [ ] Listen to all 30 calls (A to Z, F7 to F12): each fits its friend, none is louder than the name
+      before it, none frightens the child.
+
+**Taking turns**
+- [ ] After the screen has been dark for 5 s the journal says `the pond waits in the dark, built in
+      N s`; the next nap says the same of the stage. Record both N (2 to 5 s expected) and the RSS after
+      three changes each way (about 340 MB expected). No swap, no OOM lines.
+- [ ] The screen and the keyboard stay dark through a change, with no click on the speakers.
+- [ ] Sound works after a change in both directions, at the same loudness as before.
+- [ ] A key pressed during a build is answered as soon as the build ends, once; also one held down
+      through it, and ten quick taps wake the screen. Both Shifts + Backspace held through a build
+      leave the app about 5 s after it.
+- [ ] `sudo systemctl stop lilypad` during a build ends within the unit's 10 s (`TimeoutStopSec`), with
+      no `SIGKILL` in the journal.
+- [ ] Both Shifts + Backspace leaves from the pond's turn as from the stage's, and the play card counts
+      the whole session.
+- [ ] A bedtime (both Shifts + Enter) keeps the stage: no change-over line in the journal.
 
 **Goodnight**
 - [ ] Both Shifts + Enter held 2 s on the real keyboard (the evdev path) starts the sunset;
@@ -378,12 +401,11 @@ given it is a starting guess, not a measurement: record the real one and fix thi
       hold does nothing.
 - [ ] Meet 8 different animals and hold the gesture while the party line is sounding: the line
       fades out, no song and no closing line follow, and the sunset begins.
-- [ ] In a real sitting the sunset arrives after about `wind_down_minutes` of play, waits
-      for the page to be empty, and ends in "night night" and a dark screen. Watch how the
-      child takes it.
+- [ ] With `stage.wind_down_minutes = 10` the sunset arrives after about that much play, waits
+      for the page to be empty, and ends in "night night" and a dark screen. (Off as shipped.)
 - [ ] A friend called during dusk is named softly, with no animal sound after. At goodnight
       the narrator says "Night night, <friend>." once, at a calm level.
-- [ ] A key on the dark screen shows the night page with nothing spoken, and it goes dark
+- [ ] After a bedtime, a key on the dark screen shows the night page with nothing spoken, and it goes dark
       again after about 20 s. After `rest_minutes` asleep a key brings the day back.
 
 ## 8. Escape hatch + service behavior

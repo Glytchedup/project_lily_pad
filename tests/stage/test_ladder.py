@@ -455,6 +455,27 @@ def test_a_stage_that_starts_dark_waits_without_a_sound_for_its_first_key():
     assert house.heard(0.0, "name", "voice") == [("name", "cow"), ("voice", "cow")]
 
 
+def test_keys_held_down_since_before_a_dark_stage_was_built_ask_it_for_nothing():
+    house = House()
+    hold = house.cfg.stage.goodnight_hold
+    house.frame(down=COMBO)                                       # to the stage before this one
+    fresh = runtime.build_engine(SIZE, house.cfg, root=ROOT, rng=random.Random(5))
+    house.engine, house.night, house.show = fresh, fresh.night, fresh.idle_show
+    fresh.start_dark(house.now)
+    house.run(hold + 1.0)
+    assert fresh.night.nap and fresh.day_over
+    house.frame(up=COMBO[:1])
+    house.run(0.1)
+    fresh.parent_keys(frozenset(COMBO), house.now)
+    house.run(0.1)
+    house.frame(up=COMBO[1:])                                     # now they have all been let go
+    house.run(0.1)
+    house.frame(down=COMBO)
+    assert fresh.phase == "day"
+    house.until(lambda: fresh.phase == "dusk", hold + 0.2)
+    assert not fresh.night.nap
+
+
 # ----------------------------------------------------------------------- parties
 
 def test_the_wait_stands_still_during_a_party_and_starts_again_after_it():

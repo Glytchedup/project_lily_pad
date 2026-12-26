@@ -8,9 +8,12 @@ import pytest
 
 from lilypad.effects.animals import GAITS
 from lilypad.stage import cast, runtime
+from lilypad.stage.engine import SUBJECT_EVERY
 from lilypad.stage.friend import DROP_SECONDS
 from lilypad.stage.idleshow import (BREATH, CALL_EVERY, CALL_FROM, CALL_GAIN, CROSS_SECONDS,
-                                    FIRST_BREATH, MOST_CROSSING, NEXT_AT, PEEK_AFTER, STEP_SECONDS, IdleShow)
+                                    FIRST_BREATH, MOST_CROSSING, NEXT_AT, PEEK_AFTER, PEEK_SECONDS,
+                                    STEP_SECONDS, IdleShow)
+from lilypad.stage.party import KEY_OF
 
 from .test_ladder import FRAME, SIZE, House
 
@@ -168,7 +171,7 @@ def test_a_crosser_goes_from_beyond_one_edge_to_beyond_the_other(name):
     assert max(b - a for a, b in zip(xs, xs[1:])) <= W / 100  # and never darts
 
 
-def test_a_walker_plants_a_foot_twice_a_second_and_slows_as_it_does():
+def test_a_walker_plants_a_foot_at_every_step_and_slows_as_it_does():
     house = House(**SHOW)
     crosser = cross(house, "lion")
     began, poses = crosser.started, []
@@ -178,10 +181,25 @@ def test_a_walker_plants_a_foot_twice_a_second_and_slows_as_it_does():
         assert 0 <= lift <= 0.01 * H
     changes = [i / 100 for i in range(1, 400) if poses[i] != poses[i - 1]]
     assert changes == pytest.approx([STEP_SECONDS * n for n in range(1, len(changes) + 1)], abs=0.011)
-    speed = [crosser._moving(t + 0.01)[0] - crosser._moving(t)[0] for t in (0.99, 1.24)]
+    plant = 3 * STEP_SECONDS
+    speed = [crosser._moving(t + 0.01)[0] - crosser._moving(t)[0]
+             for t in (plant - 0.01, plant + STEP_SECONDS / 2)]
     assert 0 < speed[0] < speed[1]
-    assert crosser._moving(1.0)[1] == pytest.approx(0.0, abs=1e-9)      # on the ground at the plant
+    assert crosser._moving(plant)[1] == pytest.approx(0.0, abs=1e-9)    # on the ground at the plant
     assert began <= house.now
+
+
+def test_no_walker_skates_on_a_held_pose():
+    """What the picture glides while one pose is held, against its own width."""
+    house = House((1920, 1080), **SHOW)
+    walkers = [name for name in house.engine.art.small_names if GAITS.get(name, "walk") == "walk"]
+    assert {"fox", "koala", "giraffe", "elephant"} <= set(walkers)
+    assert STEP_SECONDS >= 0.3                                # nor does it scurry
+    for name in walkers:
+        crosser = cross(house, name)
+        x = [crosser._at(crosser.started + n * STEP_SECONDS)[0].centerx for n in range(8)]
+        widest = max(b - a for a, b in zip(x, x[1:]))
+        assert widest <= 0.33 * crosser.bounds(house.now).w, name
 
 
 def test_a_hopper_is_still_on_the_ground_and_stretched_in_the_air():
@@ -369,6 +387,80 @@ def test_the_show_waits_for_whoever_is_still_up():
         house.frame()
         assert house.show.figures == []
     house.until(lambda: house.show.figures, 1.0)
+
+
+# ------------------------------------------------- her key on the one looking in
+
+def look_in(house, monkeypatch, name, when):
+    """``name`` looking in, caught while it rises, rests or sinks by itself."""
+    pictures(house, monkeypatch, ())
+    house.show.clear()
+    house.show._deck[:] = [name]
+    house.until(lambda: house.show.figures == [(name, "peek")], 3.0)
+    if when == "resting":
+        house.run(1.5)
+    elif when == "sinking":
+        house.until(lambda: not house.show.figures, PEEK_SECONDS + 1.0)
+        house.run(0.3)
+    assert len(house.show.bounds(house.now)) == 1
+
+
+@pytest.mark.parametrize("when", ["rising", "resting", "sinking"])
+@pytest.mark.parametrize("name", ["cow", "giraffe", "owl", "brachiosaurus"])
+def test_her_key_on_whoever_is_looking_in_sends_that_one_down_and_up_again(monkeypatch, name, when):
+    house = House(**SHOW)
+    engine = house.engine
+    look_in(house, monkeypatch, name, when)
+    stood = house.show.bounds(house.now)[0]
+    shown = house.show._peeker.word_alpha(house.now)
+    at, key = house.now + FRAME, KEY_OF[name]
+    house.frame(down=[key])
+    friend = engine.friend_up
+    tops, words = [friend.bounds(house.now).top], []
+    assert abs(tops[0] - stood.top) <= 6                      # the same figure, where it stood
+    for i in range(60):
+        house.frame(up=[key] if i == 0 else ())
+        assert house.show.bounds(house.now) == []             # and no second one
+        assert [who for who, _ in engine.subjects()] == [name]
+        tops.append(friend.bounds(house.now).top)
+        words.append(friend.word_alpha(house.now))
+    assert tops[1] > tops[0]                                  # seen to answer on the next frame
+    low = tops.index(max(tops))
+    assert max(tops) >= engine.art.cover - 1 and low * FRAME <= DROP_SECONDS + FRAME    # out of sight
+    assert min(tops[low:int(0.45 / FRAME)]) <= tops[-1] + 1   # and soon up again
+    assert min(words) >= shown - 1e-6 and words[-1] == 1.0    # the word never fades out
+    house.run(0.5)
+    assert house.heard(at, "name", "voice") == [("name", name), ("voice", name)]
+    assert engine.friends_met == house.met == [name]
+
+
+@pytest.mark.parametrize("into", [0.65, 0.75, 0.85])          # of its 0.8 s sink; then it is gone
+def test_her_key_on_one_that_is_all_but_gone_brings_it_straight_up(monkeypatch, into):
+    house = House(**SHOW)
+    look_in(house, monkeypatch, "cow", "resting")
+    house.until(lambda: not house.show.figures, PEEK_SECONDS + 1.0)
+    house.run(into)
+    house.frame(down=["C"])
+    friend = house.engine.friend_up
+    tops = [friend.bounds(house.now).top]
+    for i in range(12):
+        house.frame(up=["C"] if i == 0 else ())
+        tops.append(friend.bounds(house.now).top)
+    assert tops[1] < tops[0] and tops == sorted(tops, reverse=True)
+
+
+def test_the_next_friend_straight_after_is_answered_as_by_day(monkeypatch):
+    house = House(**SHOW)
+    look_in(house, monkeypatch, "cow", "resting")
+    house.tap("C")
+    for wait in (0.05, SUBJECT_EVERY):                        # too soon, then in good time
+        house.run(wait)
+        house.tap("D")
+        for _ in range(int(DROP_SECONDS / FRAME) + 2):
+            assert len(house.engine.subjects()) + len(house.show.bounds(house.now)) <= 2
+            house.frame()
+    assert [who for who, _ in house.engine.subjects()] == ["duck"]
+    assert house.met == ["cow", "duck"]
 
 
 # ------------------------------------------------------------------ the sounds

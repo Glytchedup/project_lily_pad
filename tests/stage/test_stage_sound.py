@@ -981,6 +981,20 @@ def test_stop_fades_the_lullaby_out_in_under_a_second(kit, build, stream):
     assert until(silent, audio) < 1.0
 
 
+def test_a_lullaby_that_will_not_fade_is_cut_off(kit, build, stream, monkeypatch, caplog):
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 10.0)
+
+    def refuse(ms):
+        raise pygame.error("no fade")
+
+    monkeypatch.setattr(pygame.mixer.music, "fadeout", refuse)
+    assert not silent()
+    audio.play_cues([Cue("lullaby", name="stop")], 10.1)
+    assert silent() and "no fade" in caplog.text
+
+
 def test_a_stop_with_no_lullaby_playing_leaves_the_music_alone(kit, build, stream):
     track = kit.add("tracks.one", 5.0, kind="music")
     kit.add("night.lullaby")

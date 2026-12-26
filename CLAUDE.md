@@ -9,9 +9,9 @@ count-along objects, particles, fireworks — and the keyboard's own RGB lightin
 OS, or trigger anything unexpected. A deliberate parent combo (both Shifts + Backspace,
 held 5 s) exits cleanly.
 
-There are two experiences, chosen by `[experience] mode`. The shipped `config.toml` starts the
-**stage** (one key brings one friend; see *The stage*). The **classic** pond is the busy app
-described above and in *Architecture*.
+There are two experiences, chosen by `[experience] mode`. The shipped `config.toml` lets them take
+turns (`shuffle`), starting on the **stage** (one key brings one friend; see *The stage*). The
+**classic** pond is the busy app described above and in *Architecture*.
 
 ## Key documents
 
@@ -173,7 +173,7 @@ call the same four or they render the legacy look.
 | `letters/`, `eyes/` | `letters.py`, `eyes.py` | A–Z animal-pattern stickers and the googly-eye kit; digits keep the outline font |
 | `storybook/`, `album/` | `storybook.py`, `album.py` | 26 letter cards; the day-card backdrop |
 | `fonts/` | `typeface.py` | Fraunces and Atkinson Hyperlegible Next (OFL) for parent-facing text |
-| `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips (`voice/night/` = the stage's goodnight lines); four anthems + beat maps |
+| `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips (`voice/night/` = the stage's goodnight lines and lullaby, `voice/calls/` = its friends' calls); four anthems + beat maps |
 | `stage/` | `stage/art.py` | hero-size cast frames, `[pip]`, `page/` (day, night, bank), `props/` (daisies, duckling); written by `tools/art/stage_pack.py` (which calls `stage_eyes.py` for painted eyelids and the lion's leg gap) and `tools/art/stage_page.py` |
 
 Gait frames come from the effect clock (`AnimalCrossing.pose_for`, no rng). The
@@ -226,7 +226,7 @@ cartoon of the family's daughter, committed at the owner's choice (D35).
 animals, `play` rule, espeak, every painted feature off); run it with
 `--config config.legacy.toml`, and keep it passing when a feature touches old pixels.
 
-**Screen sleep**: after `display.sleep_timeout` (default 300 s) with no keypresses
+**Screen sleep** (the pond; the stage has its own night): after `display.sleep_timeout` (default 300 s) with no keypresses
 the engine goes `asleep` — black frame, LEDs blanked, tunes stopped, main loop
 throttled to `SLEEP_FPS`. Any *raw* keypress wakes it (`engine.wake()` is called
 from the event loop, not from `spawn`, so a lone Shift counts — the escape combo
@@ -243,34 +243,51 @@ when it boots before the monitor wakes. Re-run `install.sh` after changing monit
 ## The stage (`src/lilypad/stage/`, the shipped experience)
 
 One page of a board book for a toddler with a parent beside her: a key brings one friend up in
-front of the sun, prints its name, speaks it, plays its sound, then is quiet. After a parent-set
-amount of play the sun sets, the page says night night and the screen goes dark.
+front of the sun, prints its name, speaks it, plays its sound, then is quiet. With nobody at the
+keys it climbs down a ladder: rest, the idle **show** (`attract_minutes`), then a **nap**
+(`night_minutes` more): sunset, night night, dark.
 
-`[experience] mode` picks `stage` or `classic`. `config.toml` sets `stage`; `config.legacy.toml`
-and a config with no `[experience]` table run classic (the dataclass default). `install.sh` keeps
-an existing `/etc/lilypad/config.toml`. Settings are `[stage]` (`config.StageConfig`); the design
-decisions are `PLAN.md` D45 to D48.
+`[experience] mode` picks `stage`, `classic` or `shuffle` (the two take turns, `rotation.py`).
+`config.toml` sets `shuffle`; `config.legacy.toml` and a config with no `[experience]` table run
+classic (the dataclass default). `install.sh` keeps an existing `/etc/lilypad/config.toml`. Settings
+are `[stage]` (`config.StageConfig`); the design decisions are `PLAN.md` D45 to D52, and the ladder's
+rung by rung contract is `docs/stage/SPEC-16-idle-ladder.md`.
 
 | File | Holds |
 |---|---|
 | `__init__.py` | `Cue`, what the stage tells audio and lights |
 | `engine.py` | `StageEngine`: what a press did; the loop-facing surface of `EffectEngine` |
 | `runtime.py` | building the stage and the loop steps only it needs |
-| `sound.py` | `StageAudio`: plays cues; reward meter and party music come from `AudioEngine` |
+| `sound.py` | `StageAudio`: plays cues, recorded calls and the lullaby; reward meter and party music come from `AudioEngine` |
 | `press.py` | `PressClassifier`: a poke or a palm slap, from key-down times |
 | `friend.py` | one friend: rise, name and sound, peekaboo, exit |
 | `counting.py` | ducklings for the digits |
 | `party.py` | the friends taking turns to the music |
-| `night.py` | day, dusk, goodnight, night, and the light on the page |
+| `night.py` | day, dusk, goodnight, night, and the light on the page; nap or bedtime |
+| `idleshow.py` | the show: small friends crossing, others looking in |
 | `art.py` | every picture, built at startup; `PageGrade`, dimmed copies |
 | `layout.py` | where things go for one screen size, the bank's crest |
 | `cast.py` | key to friend, printed words, per-friend size |
 | `companions.py` | Lily and Pip |
 | `daisies.py` | the daisy each key opens |
 | `../lighting/stage.py` | `StageLighting`: keyboard lights from cues and phase |
+| `../rotation.py` | `Turns`: builds either experience and changes one for the other in the dark |
 
 Rules that are easy to break:
 
+- **Any raw key-down ends a nap, in every phase, and that press acts as by day** (`StageEngine.wake`,
+  which the loop calls before the mapper). Only a **bedtime** (the parent's combo, or
+  `wind_down_minutes`) may hold a child off, for `rest_minutes`. A new way for the toy to stop
+  answering needs Dave's yes.
+- **The show is not a subject.** `may_replace` and `subjects()` ignore it, and nobody in it counts as met.
+- **The night is the stage's only darkness.** `display.sleep_timeout` is the pond's; the stage never reads it.
+- **A change-over happens only on a dark screen, never after a bedtime** (`Turns.due`, then
+  `Turns.change` in `main()`). Whatever must outlive it (display, input, mapper, escape hatch, stats,
+  lighting device) stays outside `Experience`, and every hook is joined in `Turns._build`. `main()`
+  drops its own references before `change()`, or both experiences are in memory at once. Nobody reads
+  the keyboard during a build: `evdev_backend` catches up after the kernel's queue overflows
+  (`SYN_DROPPED`), and `keys_lost` wakes the toy when it cannot say which keys were tapped.
+- **The lullaby and the party's track share `pygame.mixer.music`.** Both go through `StageAudio`.
 - **The stage decides, sound and lights follow.** Audio and lights act on the cues the engine
   emits (lights also read the raw key-down, `friend_key` and `phase`). `StageAudio.on_action` is
   silent: a new sound is a new cue or cue use, emitted by the engine.
@@ -290,16 +307,17 @@ Rules that are easy to break:
   frame's sleep and dusk, and `new_days`, whose change empties it too (every new day goes through
   `Night._new_day`). The stage asks back `party_cut_short`, to say no closing line, and
   `party_opening`, to bring nobody new for a party about to be called off.
-- **A sound that cannot be loaded or asked is silence, never a raise.** `StageAudio` guards `_get`,
-  `_clip`, the voices' channels and clip lengths: one file corrupted on the card must not stop the toy.
+- **A sound that cannot be loaded or asked is silence, never a raise.** `SafeCues` guards `_get` for
+  the stage and the pond; `StageAudio` guards `_clip`, the voices' channels and clip lengths: one file corrupted on the card must not stop the toy.
 - **A friend whose picture ends in a straight cut needs a `cast.FITS` row** that keeps the cut
   behind the bank at the top of the peekaboo pop (`tests/stage/test_look.py` checks C, D, P, S).
 - **Time and chance come only from `now`, `dt` and the engine's seeded `rng`.**
 - **Nothing scales, decodes or renders text after startup.** Move pictures by translation and swap
   pre-built ones. Words shown on the bank are built in `StageArt.__init__`.
-- **The Pi has 1 GB.** Stage mode skips the classic prewarm, letter, eye and FX kits, never loads
-  `step` frames, and holds each friend as an idle picture plus small patches where `blink`
-  differs around the eyes. Dimmed copies are bounded by bytes (`art._TONES_BYTES`): ask `tone`
+- **The Pi has 1 GB.** The stage skips the classic prewarm, letter, eye and FX kits, loads `step`
+  frames only to make the show's small pictures (`StageArt.small`), and holds each friend as an idle
+  picture plus small patches where `blink` differs around the eyes. In `shuffle` the pond's caches
+  stay loaded after its first turn; clearing them breaks Pip's art. Dimmed copies are bounded by bytes (`art._TONES_BYTES`): ask `tone`
   for one of a few fixed levels (`night.FIGURE_LEVELS`), stepped.
 - **`effects/engine.py` is not edited for the stage, and classic frames stay byte-identical.** To
   check, film both classic profiles before the change and again after it, then compare the folders
@@ -315,7 +333,7 @@ Rules that are easy to break:
   `SLEEP_FPS if engine.asleep`, `lighting.set_sleep(engine.asleep)`, and `engine.wake(now)` before
   `mapper.feed(ev)`.
 
-Look at it with `python tools/art/filmstrip.py --out work/stage --mode stage one:C repeat:C pair:C:D mash`.
+Look at it with `python tools/art/filmstrip.py --out work/stage --mode stage one:C repeat:C pair:C:D mash show nap`.
 Tests are in `tests/stage/`.
 
 ## Conventions
@@ -339,7 +357,7 @@ pip install -e .[dev]
 python -m lilypad --dev       # windowed dev mode, mock lighting
 python -m lilypad --dev --smoke 6   # automated full-pipeline self-test
 pytest                        # 7314 passed, 6 skipped (~11 min)
-python -m lilypad.bench       # frame times: the stage's busy scene (also party, evening);
+python -m lilypad.bench       # frame times: the stage's busy scene (also party, evening, show);
                               # --mode classic for heavy, party, parade, idle
 ```
 
@@ -351,10 +369,9 @@ On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pyt
   the spec's Bookworm — see RESEARCH.md §0); everything hardware-facing is
   unverified on real metal until VERIFY.md is run on-device.
 - The stage is unverified on device (`VERIFY.md` §7d).
-- **Unbuilt: the idle show, a night any key wakes, the stage and the pond taking turns, recorded
-  animal calls.** The contract is `docs/stage/SPEC-16-idle-ladder.md`; start from `docs/HANDOVER.md`.
-  `[stage] attract_minutes`, `night_minutes`, `attract_calls`, `lullaby` and `mode = "shuffle"` are
-  accepted and read by nothing yet.
+- The pond plays the synthesised animal cues; the recorded calls (`assets/voice/calls`) are the stage's.
+- The classic kit's `step` pictures (`assets/painted`) have a flat cut where two paintings were joined;
+  the stage kit's are mended (`stage_eyes.MEND`).
 - The lighting keymap (`lighting/keymap.py`) is documentation-derived; ripple
   origins may need on-device nudging (cosmetic only).
 - **Pi access from Windows:** `tools/pi/find_pi.ps1` finds the Pi (read-only). `tools/pi/pi_run.ps1` runs
