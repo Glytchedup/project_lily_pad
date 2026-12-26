@@ -343,6 +343,12 @@ given it is a starting guess, not a measurement: record the real one and fix thi
       gap and is softer than in classic (6 dB down), and then the room is silent.
 - [ ] Bringing up another friend mid-word, or mid-moo, cross-fades the voices over 80 ms:
       listen for a click.
+- [ ] Interrupt many names and animal sounds with other letters, on the real sound card. A name
+      spoken afterwards is as loud as the first one was.
+- [ ] On the real monitor, call C (cow) and P (pig) and press the same key again for peekaboo:
+      no line of sky shows under either at the top of the pop, and the cow looks sharp.
+- [ ] L (lion) at dusk and goodnight shows no white streak between its front legs, and the
+      alligator's blink (A) reads as a shut eye.
 - [ ] A palm slap gives one low thud and at most one name.
 - [ ] On the real monitor (Linux font metrics), open daisies stay clear of the tails in "pig",
       "giraffe" and "night night".
@@ -370,6 +376,8 @@ given it is a starting guess, not a measurement: record the real one and fix thi
 - [ ] Both Shifts + Enter held 2 s on the real keyboard (the evdev path) starts the sunset;
       the same hold at night starts a new day, which dawns over about three seconds. A shorter
       hold does nothing.
+- [ ] Meet 8 different animals and hold the gesture while the party line is sounding: the line
+      fades out, no song and no closing line follow, and the sunset begins.
 - [ ] In a real sitting the sunset arrives after about `wind_down_minutes` of play, waits
       for the page to be empty, and ends in "night night" and a dark screen. Watch how the
       child takes it.

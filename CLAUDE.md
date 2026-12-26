@@ -174,7 +174,7 @@ call the same four or they render the legacy look.
 | `storybook/`, `album/` | `storybook.py`, `album.py` | 26 letter cards; the day-card backdrop |
 | `fonts/` | `typeface.py` | Fraunces and Atkinson Hyperlegible Next (OFL) for parent-facing text |
 | `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips (`voice/night/` = the stage's goodnight lines); four anthems + beat maps |
-| `stage/` | `stage/art.py` | hero-size cast frames, `[pip]`, `page/` (day, night, bank), `props/` (daisies, duckling); written by `tools/art/stage_pack.py` (which calls `stage_eyes.py`) and `tools/art/stage_page.py` |
+| `stage/` | `stage/art.py` | hero-size cast frames, `[pip]`, `page/` (day, night, bank), `props/` (daisies, duckling); written by `tools/art/stage_pack.py` (which calls `stage_eyes.py` for painted eyelids and the lion's leg gap) and `tools/art/stage_page.py` |
 
 Gait frames come from the effect clock (`AnimalCrossing.pose_for`, no rng). The
 characters and shows built on it: **Lily** (`lily.py`) sits at one of six spots and
@@ -283,8 +283,14 @@ Rules that are easy to break:
 - **Narrator lines by id go through `engine.say`**, so whoever comes next hushes them.
 - **A clip starts in the call that asks for it.** Each voice (narrator, friend's sound) owns two
   mixer channels (`sound._Voice`): one fades while the next clip starts on the other.
-- **The audio asks `party_gate` at the moment it needs it** (set by `runtime.connect`), so a party
-  sees this frame's sleep and dusk.
+- **Speech and friends' sounds play through `_Voice.play`.** A fade can leave a channel's volume
+  lowered for good, so it sets the channel to 1.0 around every `play`; the gain goes on the Sound.
+- **The audio asks the stage at the moment it needs to know**, through hooks `runtime.connect` sets:
+  `party_gate` (`open`, `held`, `evening`; only `evening` empties the count), so a party sees this
+  frame's sleep and dusk, and `new_days`, whose change empties it too (every new day goes through
+  `Night._new_day`). The stage asks back `party_cut_short`, to say no closing line.
+- **A friend whose picture ends in a straight cut needs a `cast.FITS` row** that keeps the cut
+  behind the bank at the top of the peekaboo pop (`tests/stage/test_look.py` checks C, D, P, S).
 - **Time and chance come only from `now`, `dt` and the engine's seeded `rng`.**
 - **Nothing scales, decodes or renders text after startup.** Move pictures by translation and swap
   pre-built ones. Words shown on the bank are built in `StageArt.__init__`.

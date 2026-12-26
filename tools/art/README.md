@@ -148,7 +148,7 @@ python tools/art/stage_pack.py --masters work/stage2/spliced --root src/lilypad/
 
 Those are the default paths. `--sheets` holds the pose sheets for creatures repainted after the masters were saved. Rerunning writes the same bytes.
 
-The painted blink of the bear and the lion leaves the far eye open, so `stage_pack.py` calls `stage_eyes.py` to paint that eyelid on the scaled blink frame before it is encoded, and to note it in CREDITS. The table in `stage_eyes.py` is in pixels of the packed frame: if `HEIGHTS`, `HEIGHT` or `WIDTH` changes the size of either frame, the pack stops with an error until the row is measured again.
+`stage_pack.py` calls `stage_eyes.py` on the scaled frames before they are encoded, and notes each touch-up in CREDITS. It paints the far eyelid on the blink frame of the bear and the lion, whose painted blink leaves that eye open, and of the alligator, whose far lid was cramped around a speck of light (`FAR_EYES`). It also makes see-through the white sliver between the lion's front legs, which the background removal missed in idle and blink (`GAPS`). Both tables are in pixels of the packed frames: if `HEIGHTS`, `HEIGHT` or `WIDTH` changes the size of a frame with a row, the pack stops with an error until the row is measured again.
 
 `stage_page.py` packs the page: the day and night plates, the grassy bank, three daisies and the duckling, from masters in the git-ignored `work/toddler/`. It writes the manifest's `[page]` and `[props]` tables and their CREDITS rows, places the bank's lip, deepens the bank's face below the lit lip (`SHADE_*`) so that the cream word stands out on it, and writes the same bytes each time it is rerun.
 

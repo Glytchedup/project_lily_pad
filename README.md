@@ -14,6 +14,7 @@ the page says night night. Every key still opens a daisy, and a palm slap gets o
 answer. Eight different animals earn a party: the narrator says so, the song follows, and
 the friends met take turns dancing. From sunset on no party starts; one earned while the
 screen is black by day waits for the next key.
+A new day starts the count towards a party again.
 
 **Classic** (`mode = "classic"`) is the busy pond, and the list below, *The sound* and *The
 pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
@@ -36,7 +37,7 @@ stays exited until you `sudo systemctl start lilypad` (or reboot).
 
 **Goodnight gesture (stage only): hold BOTH Shifts + Enter for 2 seconds.** It starts
 the sunset early, or a new day once it is night. A party already playing its song
-finishes first; one whose song has not started yet ends there.
+finishes first; one whose song has not started yet ends there, without its closing line.
 
 Docs: [RESEARCH.md](RESEARCH.md) · [PLAN.md](PLAN.md) · [BOM.md](BOM.md) ·
 [VERIFY.md](VERIFY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/ART_BIBLE.md](docs/ART_BIBLE.md)
