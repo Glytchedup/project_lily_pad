@@ -52,7 +52,7 @@ Then:
 3. **After any install on any card, before locking:** `sync`, drop the caches, and compare the installed
    files with the wheels' `RECORD` (`work/pi/rec.py` on the PC, git-ignored). A damaged file looks fine
    until then, because it is read from memory.
-4. `VERIFY.md` section 7d with Dave, then the Ground-Zero registry.
+4. `VERIFY.md` section 7d with Dave.
 
 Measured on the Pi at 1080p on the monitor, with undervoltage throttling on: party 59.3 fps (p95 17.4 ms,
 p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 59.6 (14.3, 16.3); show 59.8
@@ -75,8 +75,6 @@ p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 5
 - The duck and the sheep lift 4 to 7 px clear of the grass at the top of a peekaboo pop. Small walkers
   still glide a little on each pose. The classic kit's own `step` pictures keep their flat cut.
 - The pond's turn keeps its synthesised animal cues.
-- **Ground-Zero** (`C:/Github_Repos/Ground-Zero`, `registry/projects/project-lily-pad.yaml`) has not been
-  updated for the merge. Do it with the Pi install, as one PR there.
 - **Raspberry Pi Connect does not reach this Pi.** Dave's account lists `lilypad`, last seen 2026-08-12 and
   with no remote shell; the card seems to have been rewritten after that. It is browser-only in any case.
 - **Nobody has judged by ear** whether the dance fits Dave's songs. "Good Life" and "Rescue Me" were the
