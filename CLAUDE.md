@@ -351,6 +351,10 @@ On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pyt
   the spec's Bookworm — see RESEARCH.md §0); everything hardware-facing is
   unverified on real metal until VERIFY.md is run on-device.
 - The stage is unverified on device (`VERIFY.md` §7d).
+- **Unbuilt: the idle show, a night any key wakes, the stage and the pond taking turns, recorded
+  animal calls.** The contract is `docs/stage/SPEC-16-idle-ladder.md`; start from `docs/HANDOVER.md`.
+  `[stage] attract_minutes`, `night_minutes`, `attract_calls`, `lullaby` and `mode = "shuffle"` are
+  accepted and read by nothing yet.
 - The lighting keymap (`lighting/keymap.py`) is documentation-derived; ripple
   origins may need on-device nudging (cosmetic only).
 - **Pi access from Windows:** `tools/pi/find_pi.ps1` finds the Pi (read-only). `tools/pi/pi_run.ps1` runs

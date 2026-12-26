@@ -1,0 +1,45 @@
+diff --git a/config.toml b/config.toml
+index 3177c06..b12c5d0 100644
+--- a/config.toml
++++ b/config.toml
+@@ -5,22 +5,34 @@
+ [experience]
+ # "stage"   : a page of a board book. One key brings one friend, one word, one sound.
+ # "classic" : the busy pond, with giant letters, crossing animals and fireworks.
+-mode = "stage"
++# "shuffle" : the two take turns. It starts on the stage, and changes over each time the
++#             screen has gone dark, so nobody sees it happen.
++mode = "shuffle"
+ 
+ [stage]
+ # Used only when mode = "stage".
+ # The page: "day" or "moon" (moonlit from the start, for the evening).
+ light = "day"
+-# Minutes of real play before the sun goes down and the page says night night, 0 = never.
+-wind_down_minutes = 10.0
+-# Minutes the screen has to sleep before a new day starts.
++# Nobody at the keys: after `attract_minutes` the friends put on a small show to say they are
++# still here, and after `night_minutes` more the sun sets, the page says night night and the
++# screen goes dark. Any key brings the day back at once. 0 = never, for either.
++attract_minutes = 5.0
++night_minutes = 5.0
++# In the show, a friend calls softly now and then.
++attract_calls = true
++# Music under the sunset.
++lullaby = true
++# Bedtime, for a parent who wants play to end: after this many minutes of real play the sun
++# sets whatever the keys are doing, and that night stays (keys only show the sleeping page)
++# for `rest_minutes`. 0 = never. The goodnight gesture below starts the same bedtime by hand.
++wind_down_minutes = 0.0
+ rest_minutes = 30.0
+ # Seconds a friend stays after the last press that reached it.
+ hold_seconds = 6.5
+ # Print the friend's name on the bank.
+ word = true
+-# Parent's goodnight gesture: hold ALL of these for `goodnight_hold` seconds to start the
+-# sunset early, or to start a new day once it is night. At least two different keys, named as
++# Parent's goodnight gesture: hold ALL of these for `goodnight_hold` seconds to start a
++# bedtime sunset, or to start a new day once it is night. At least two different keys, named as
+ # in [escape] combo; a misspelled name never matches.
+ goodnight_combo = ["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]
+ goodnight_hold = 2.0
