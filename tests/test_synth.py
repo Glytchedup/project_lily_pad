@@ -46,6 +46,8 @@ def test_build_cues_stamps_version_and_staleness_detects_it(tmp_path):
     assert not cues_stale(tmp_path)                   # freshly built → current
     (tmp_path / "cues.version").write_text("0")
     assert cues_stale(tmp_path)                       # old version → stale
+    (tmp_path / "cues.version").write_bytes(b"\xff\xfe\x00")
+    assert cues_stale(tmp_path)                       # not text (a corrupted card) → stale
     (tmp_path / "cues.version").unlink()
     assert cues_stale(tmp_path)                       # pre-versioning dir → stale
 

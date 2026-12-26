@@ -2,6 +2,7 @@
 
 Example: pack.py giraffe cuts/item{0,1,2}.png --gait walk --source sheet.png --credits
 --root is the painted directory containing manifest.toml. --eye uses final canvas fractions.
+--height and --max-width replace the gait's box for one call; with --height the master is never upscaled.
 """
 
 import argparse
@@ -48,10 +49,12 @@ def register_panels(images):
     return aligned, shifts
 
 
-def scale_canvas(images, height):
+def scale_canvas(images, height, max_width=None, cap=False):
     # Reserve transparent pixels at the *final* resolution, including after the width cap.
     w, h = images[0].size
-    scale = min((height - 4) / h, (MAX_WIDTH - 4) / w)
+    scale = min((height - 4) / h, ((max_width or MAX_WIDTH) - 4) / w)
+    if cap:
+        scale = min(scale, 1.0)
     size = max(1, round(w * scale)), max(1, round(h * scale))
     frames = []
     for image in images:
@@ -202,7 +205,7 @@ def _credits(path, files, source, style):
 
 
 def pack(name, panels, *, gait, root=ROOT, source=None, prompt_id=None, eye=None, png=False,
-         credits=False, style="A"):
+         credits=False, style="A", height=None, max_width=None):
     if not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
         raise ValueError("Use a lowercase manifest entry name")
     poses = {"pip": ("idle", "blink", "cheer", "eyes_white"), "minis": ("file",),
@@ -219,7 +222,11 @@ def pack(name, panels, *, gait, root=ROOT, source=None, prompt_id=None, eye=None
         with Image.open(panel) as image:
             images.append(image.convert("RGBA"))
     aligned, shifts = register_panels(images)
-    frames = scale_canvas(aligned, HEIGHTS[gait])
+    if height is None and max_width is None:
+        frames = scale_canvas(aligned, HEIGHTS[gait])
+    else:
+        frames = scale_canvas(aligned, HEIGHTS[gait] if height is None else height,
+                              max_width=max_width, cap=height is not None)
     ext = "png" if png else "webp"
     if gait == "minis":
         paths = [f"minis/{name}.{ext}"]
@@ -292,6 +299,8 @@ def main(argv=None):
     p.add_argument("--style", default="A")
     p.add_argument("--eye", type=splice.coordinates, help="eye centre as final canvas fractions x,y")
     p.add_argument("--credits", action="store_true")
+    p.add_argument("--height", type=int, help="canvas height in place of the gait's; never upscales")
+    p.add_argument("--max-width", type=int, help=f"widest canvas in place of {MAX_WIDTH}")
     p.add_argument("--png", action="store_true")
     args = p.parse_args(argv)
     entry, shifts = pack(**vars(args))

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,27 @@ class EscapeConfig:
 
 
 @dataclass(frozen=True)
+class ExperienceConfig:
+    mode: str = "classic"        # stage | classic | shuffle (the two take turns)
+
+
+@dataclass(frozen=True)
+class StageConfig:
+    light: str = "day"                 # day | moon
+    attract_minutes: float = 5.0       # no key for this long and the friends put on a show; 0 = never
+    night_minutes: float = 5.0         # this much longer with no key and the sun sets; 0 = never
+    attract_calls: bool = True         # a friend in the show calls softly now and then
+    lullaby: bool = True               # music under the sunset
+    wind_down_minutes: float = 0.0     # engaged play before a bedtime's dusk; 0 = never
+    rest_minutes: float = 30.0         # asleep this long and a new day starts
+    party_dancers: int = 5             # friends in the party's dance line, 5 at most; 0 = no line
+    hold_seconds: float = 6.5          # a friend stays this long after the last press
+    word: bool = True                  # print the friend's name
+    goodnight_combo: tuple[str, ...] = ("LEFTSHIFT", "RIGHTSHIFT", "ENTER")
+    goodnight_hold: float = 2.0
+
+
+@dataclass(frozen=True)
 class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
@@ -102,6 +126,8 @@ class Config:
     lighting: LightingConfig = field(default_factory=LightingConfig)
     escape: EscapeConfig = field(default_factory=EscapeConfig)
     scene: SceneConfig = field(default_factory=SceneConfig)
+    experience: ExperienceConfig = field(default_factory=ExperienceConfig)
+    stage: StageConfig = field(default_factory=StageConfig)
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -142,6 +168,45 @@ def _count(data: dict, name: str, default: int, minimum: int = 1) -> int:
     if type(value) is not int or value < minimum:
         raise ValueError(f"{name} must be an integer of at least {minimum}, got {value!r}")
     return value
+
+
+def _load_stage(data: dict) -> StageConfig:
+    minutes = {}
+    for key in ("attract_minutes", "night_minutes", "wind_down_minutes", "rest_minutes",
+                "goodnight_hold"):
+        minutes[key] = _number(data, f"stage.{key}", getattr(StageConfig, key))
+        if minutes[key] < 0:
+            raise ValueError(f"stage.{key} must not be negative, got {minutes[key]!r}")
+    hold = _number(data, "stage.hold_seconds", StageConfig.hold_seconds)
+    if hold <= 0:
+        raise ValueError(f"stage.hold_seconds must be positive, got {hold!r}")
+    combo = _value(data, "stage.goodnight_combo", StageConfig.goodnight_combo)
+    if not isinstance(combo, (list, tuple)) or not all(isinstance(k, str) for k in combo):
+        raise ValueError(f"stage.goodnight_combo must be a list of key names, got {combo!r}")
+    # A name no keyboard sends cannot be told from a rare one: evdev has hundreds, SDL its own.
+    combo = tuple(k.strip().upper() for k in combo)
+    if not all(combo):
+        raise ValueError(f"stage.goodnight_combo has an empty key name: {combo!r}")
+    if len(set(combo)) < 2:
+        raise ValueError("stage.goodnight_combo needs 2 different keys: one is too easy to mash")
+    dancers = _count(data, "stage.party_dancers", StageConfig.party_dancers, minimum=0)
+    return StageConfig(
+        light=_choice(data, "stage.light", StageConfig.light, "day", "moon"),
+        hold_seconds=hold, word=_flag(data, "stage.word", StageConfig.word),
+        attract_calls=_flag(data, "stage.attract_calls", StageConfig.attract_calls),
+        lullaby=_flag(data, "stage.lullaby", StageConfig.lullaby),
+        party_dancers=min(5, dancers), goodnight_combo=combo, **minutes)
+
+
+def _stage_for(data: dict, mode: str) -> StageConfig:
+    """A bad [stage] value is an error only where the stage is what runs."""
+    try:
+        return _load_stage(data)
+    except ValueError as exc:
+        if mode in ("stage", "shuffle"):
+            raise
+        log.warning("ignoring [stage], experience.mode is %s: %s", mode, exc)
+        return StageConfig()
 
 
 def load(path: str | Path | None = None) -> Config:
@@ -189,6 +254,9 @@ def load(path: str | Path | None = None) -> Config:
     if lily_move_seconds <= 0:
         raise ValueError(
             f"scene.lily_move_seconds must be positive, got {lily_move_seconds!r}")
+
+    mode = _choice(data, "experience.mode", ExperienceConfig.mode, "stage", "classic",
+                   "shuffle")
 
     return Config(
         audio=AudioConfig(
@@ -264,4 +332,6 @@ def load(path: str | Path | None = None) -> Config:
                 0.0, _number(data, "escape.summary_seconds", EscapeConfig.summary_seconds)
             ),
         ),
+        experience=ExperienceConfig(mode=mode),
+        stage=_stage_for(data, mode),
     )

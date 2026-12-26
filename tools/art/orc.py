@@ -52,7 +52,7 @@ def _request(path, body=None, timeout=600, *, key):
         API + path,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                 "HTTP-Referer": "https://localhost/lilypad-art", "X-Title": "lilypad-art"},
+                 "HTTP-Referer": "https://localhost/", "X-Title": "art-tools"},
     )
     try:
         return urllib.request.urlopen(request, timeout=timeout)

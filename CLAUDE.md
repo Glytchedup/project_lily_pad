@@ -9,6 +9,10 @@ count-along objects, particles, fireworks — and the keyboard's own RGB lightin
 OS, or trigger anything unexpected. A deliberate parent combo (both Shifts + Backspace,
 held 5 s) exits cleanly.
 
+There are two experiences, chosen by `[experience] mode`. The shipped `config.toml` lets them take
+turns (`shuffle`), starting on the **stage** (one key brings one friend; see *The stage*). The
+**classic** pond is the busy app described above and in *Architecture*.
+
 ## Key documents
 
 | File | Purpose |
@@ -52,7 +56,7 @@ Python 3.11+ package `lilypad/`, src-layout:
   (direct USB control, primary on Pi), `openrazer_backend` (fallback), `mock` (dev).
   `keymap.py` maps keycodes to the BlackWidow's (row, col) matrix for ripple math.
 - `audio/` — pygame.mixer cues, procedurally generated, plus the bundled AI-generated
-  narrator clips and party anthems (zero copyrighted assets *in the repo* — see
+  narrator clips, friends' calls, lullaby and party anthems (zero copyrighted assets *in the repo* — see
   `background_folder` below for the one deliberate, git-ignored
   exception). `music.py` is the theory core: every key maps to a **C major
   pentatonic** note, derived from `lighting/keymap.py`'s matrix (lower rows = lower
@@ -157,7 +161,7 @@ gouache art in the house style (`docs/ART_BIBLE.md`) lives in `src/lilypad/asset
 `CREDITS.md`, read through `effects/assets.py`. **Every kit degrades alone**: a missing
 or invalid manifest, or a missing frame, logs once and the older route takes over
 (painted -> traced -> drawn; painted FX -> glow), so a checkout without art still runs.
-`__main__` configures them together — `critter.set_pip_art`, `letters.set_letter_art`,
+In classic mode `__main__` configures them together — `critter.set_pip_art`, `letters.set_letter_art`,
 `letters.set_eye_art`, `glow.set_fx_style` — and the capture tool and `bench.py` must
 call the same four or they render the legacy look.
 
@@ -169,7 +173,8 @@ call the same four or they render the legacy look.
 | `letters/`, `eyes/` | `letters.py`, `eyes.py` | A–Z animal-pattern stickers and the googly-eye kit; digits keep the outline font |
 | `storybook/`, `album/` | `storybook.py`, `album.py` | 26 letter cards; the day-card backdrop |
 | `fonts/` | `typeface.py` | Fraunces and Atkinson Hyperlegible Next (OFL) for parent-facing text |
-| `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips; four anthems + beat maps |
+| `voice/`, `music/` | `audio/voice.py`, `audio/tracks.py` | narrator clips (`voice/night/` = the stage's goodnight lines and lullaby, `voice/calls/` = its friends' calls); four anthems + beat maps |
+| `stage/` | `stage/art.py` | hero-size cast frames, `[pip]`, `page/` (day, night, bank), `props/` (daisies, duckling); written by `tools/art/stage_pack.py` (which calls `stage_eyes.py` for painted eyelids and the lion's leg gap) and `tools/art/stage_page.py` |
 
 Gait frames come from the effect clock (`AnimalCrossing.pose_for`, no rng). The
 characters and shows built on it: **Lily** (`lily.py`) sits at one of six spots and
@@ -221,7 +226,7 @@ cartoon of the family's daughter, committed at the owner's choice (D35).
 animals, `play` rule, espeak, every painted feature off); run it with
 `--config config.legacy.toml`, and keep it passing when a feature touches old pixels.
 
-**Screen sleep**: after `display.sleep_timeout` (default 300 s) with no keypresses
+**Screen sleep** (the pond; the stage has its own night): after `display.sleep_timeout` (default 300 s) with no keypresses
 the engine goes `asleep` — black frame, LEDs blanked, tunes stopped, main loop
 throttled to `SLEEP_FPS`. Any *raw* keypress wakes it (`engine.wake()` is called
 from the event loop, not from `spawn`, so a lone Shift counts — the escape combo
@@ -234,6 +239,109 @@ Deployment: `install.sh` (idempotent) + systemd unit + udev rules on Raspberry P
 64-bit (Bookworm), rendering via SDL `kmsdrm` — no desktop environment. `install.sh` pins the
 attached monitor's EDID (`drm.edid_firmware=`), so the Pi uses the monitor's real mode and HDMI audio even
 when it boots before the monitor wakes. Re-run `install.sh` after changing monitors.
+
+## The stage (`src/lilypad/stage/`, the shipped experience)
+
+One page of a board book for a toddler with a parent beside her: a key brings one friend up in
+front of the sun, prints its name, speaks it, plays its sound, then is quiet. With nobody at the
+keys it climbs down a ladder: rest, the idle **show** (`attract_minutes`), then a **nap**
+(`night_minutes` more): sunset, night night, dark.
+
+`[experience] mode` picks `stage`, `classic` or `shuffle` (the two take turns, `rotation.py`).
+`config.toml` sets `shuffle`; `config.legacy.toml` and a config with no `[experience]` table run
+classic (the dataclass default). `install.sh` keeps an existing `/etc/lilypad/config.toml`. Settings
+are `[stage]` (`config.StageConfig`); the design decisions are `PLAN.md` D45 to D53, and the ladder's
+rung by rung contract is `docs/stage/SPEC-16-idle-ladder.md`.
+
+| File | Holds |
+|---|---|
+| `__init__.py` | `Cue`, what the stage tells audio and lights |
+| `engine.py` | `StageEngine`: what a press did; the loop-facing surface of `EffectEngine` |
+| `runtime.py` | building the stage and the loop steps only it needs |
+| `sound.py` | `StageAudio`: plays cues, recorded calls and the lullaby; reward meter and party music come from `AudioEngine` |
+| `press.py` | `PressClassifier`: a poke or a palm slap, from key-down times |
+| `friend.py` | one friend: rise, name and sound, peekaboo, exit |
+| `counting.py` | ducklings for the digits |
+| `party.py` | the party: solos and turns to the music, and the bow when it ends |
+| `danceline.py` | the friends dancing in a line on the bank (`[stage] party_dancers`; 0 = no line) |
+| `petals.py` | the party's falling petals and tossed flowers |
+| `night.py` | day, dusk, goodnight, night, and the light on the page; nap or bedtime |
+| `idleshow.py` | the show: small friends crossing, others looking in |
+| `art.py` | every picture, built at startup; `PageGrade`, dimmed copies |
+| `layout.py` | where things go for one screen size, the bank's crest |
+| `cast.py` | key to friend, printed words, per-friend size |
+| `companions.py` | Lily and Pip |
+| `daisies.py` | the daisy each key opens |
+| `../lighting/stage.py` | `StageLighting`: keyboard lights from cues and phase |
+| `../rotation.py` | `Turns`: builds either experience and changes one for the other in the dark |
+
+Rules that are easy to break:
+
+- **Any raw key-down ends a nap, in every phase, and that press acts as by day** (`StageEngine.wake`,
+  which the loop calls before the mapper). Only a **bedtime** (the parent's combo, or
+  `wind_down_minutes`) may hold a child off, for `rest_minutes`. A new way for the toy to stop
+  answering needs Dave's yes.
+- **The show is not a subject.** `may_replace` and `subjects()` ignore it, and nobody in it counts as met.
+- **The dance line is not a subject either**: it must never make a key wait. A dancer sinks as its
+  big self comes up, so nobody is on the page twice.
+- **With `party_dancers = 0` the party is pixel-identical to the one before the line.** Draw from
+  `engine.rng` for the line and petals only while a party with a line is on.
+- **The cow and the pig (`cast.CUT`) end in a straight cut** and stay on the bank, away from its ends.
+- **The night is the stage's only darkness.** `display.sleep_timeout` is the pond's; the stage never reads it.
+- **A change-over happens only on a dark screen, never after a bedtime** (`Turns.due`, then
+  `Turns.change` in `main()`). Whatever must outlive it (display, input, mapper, escape hatch, stats,
+  lighting device) stays outside `Experience`, and every hook is joined in `Turns._build`. `main()`
+  drops its own references before `change()`, or both experiences are in memory at once. Nobody reads
+  the keyboard during a build: `evdev_backend` catches up after the kernel's queue overflows
+  (`SYN_DROPPED`), and `keys_lost` wakes the toy when it cannot say which keys were tapped.
+- **The lullaby and the party's track share `pygame.mixer.music`.** Both go through `StageAudio`.
+- **The stage decides, sound and lights follow.** Audio and lights act on the cues the engine
+  emits (lights also read the raw key-down, `friend_key`, `show_key`, `phase` and `dance_pulse`). `StageAudio.on_action` is
+  silent: a new sound is a new cue or cue use, emitted by the engine.
+- **Stage loop steps live in `stage/runtime.py`.** `__main__`, `tools/art/filmstrip.py`,
+  `tools/art/capture.py --stage` and `lilypad.bench` call it, so the tools measure the real app; a
+  step added anywhere else is missing from them.
+- **A new thing a key can do goes through `press.py`**, so a palm slap never stacks subjects.
+- **A new subject asks `engine.may_replace(now)` first.** `engine.take_stage` clears the page for
+  one who comes now; `engine.clear_page` clears it with no newcomer (party end, goodnight, new day).
+- **Narrator lines by id go through `engine.say`**, so whoever comes next hushes them.
+- **A clip starts in the call that asks for it.** Each voice (narrator, friend's sound) owns two
+  mixer channels (`sound._Voice`): one fades while the next clip starts on the other.
+- **Speech and friends' sounds play through `_Voice.play`.** A fade can leave a channel's volume
+  lowered for good, so it sets the channel to 1.0 around every `play`; the gain goes on the Sound.
+- **The audio asks the stage at the moment it needs to know**, through hooks `runtime.connect` sets:
+  `party_gate` (`open`, `held`, `evening`; only `evening` empties the count), so a party sees this
+  frame's sleep and dusk, and `new_days`, whose change empties it too (every new day goes through
+  `Night._new_day`). The stage asks back `party_cut_short`, to say no closing line, and
+  `party_opening`, to bring nobody new for a party about to be called off.
+- **A sound that cannot be loaded or asked is silence, never a raise.** `SafeCues` guards `_get` for
+  the stage and the pond; `StageAudio` guards `_clip`, the voices' channels and clip lengths: one file corrupted on the card must not stop the toy.
+- **A friend whose picture ends in a straight cut needs a `cast.FITS` row** that keeps the cut
+  behind the bank at the top of the peekaboo pop (`tests/stage/test_look.py` checks C, D, P, S).
+- **Time and chance come only from `now`, `dt` and the engine's seeded `rng`.**
+- **Nothing scales, decodes or renders text after startup.** Move pictures by translation and swap
+  pre-built ones. Words shown on the bank are built in `StageArt.__init__`.
+- **The Pi has 1 GB.** The stage skips the classic prewarm, letter, eye and FX kits, loads `step`
+  frames only to make the show's small pictures (`StageArt.small`), and holds each friend as an idle
+  picture plus small patches where `blink` differs around the eyes. In `shuffle` the pond's caches
+  stay loaded after its first turn; clearing them breaks Pip's art. Dimmed copies are bounded by bytes (`art._TONES_BYTES`): ask `tone`
+  for one of a few fixed levels (`night.FIGURE_LEVELS`), stepped.
+- **`effects/engine.py` is not edited for the stage, and classic frames stay byte-identical.** To
+  check, film both classic profiles before the change and again after it, then compare the folders
+  file by file (`diff -r work/before-classic work/after-classic`, and the same for legacy):
+
+  ```bash
+  python tools/art/filmstrip.py --out work/before-classic --mode classic one:C mash tour idle
+  python tools/art/filmstrip.py --out work/before-legacy --config config.legacy.toml one:C mash tour idle
+  ```
+
+- **Tests read the source of `main()`** (`tests/test_sleep.py`, `tests/test_stencil.py`). Keep
+  these inside it: `set_art_mode(cfg.effects.animal_art,` before the first `prewarm(`,
+  `SLEEP_FPS if engine.asleep`, `lighting.set_sleep(engine.asleep)`, and `engine.wake(now)` before
+  `mapper.feed(ev)`.
+
+Look at it with `python tools/art/filmstrip.py --out work/stage --mode stage one:C repeat:C pair:C:D mash show nap`.
+Tests are in `tests/stage/`.
 
 ## Conventions
 
@@ -255,8 +363,9 @@ when it boots before the monitor wakes. Re-run `install.sh` after changing monit
 pip install -e .[dev]
 python -m lilypad --dev       # windowed dev mode, mock lighting
 python -m lilypad --dev --smoke 6   # automated full-pipeline self-test
-pytest                        # 6652 passed, 6 skipped (~3 min)
-python -m lilypad.bench       # frame-time replay of heavy, party and idle scenes
+pytest                        # 7799 passed, 7 skipped (~11 min)
+python -m lilypad.bench       # frame times: the stage's busy scene (also party, evening, show);
+                              # --mode classic for heavy, party, parade, idle
 ```
 
 On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pytest -q`.
@@ -266,6 +375,10 @@ On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pyt
 - Target OS is Raspberry Pi OS Lite 64-bit **Trixie** (research bumped it from
   the spec's Bookworm — see RESEARCH.md §0); everything hardware-facing is
   unverified on real metal until VERIFY.md is run on-device.
+- The stage is unverified on device (`VERIFY.md` §7d).
+- The pond plays the synthesised animal cues; the recorded calls (`assets/voice/calls`) are the stage's.
+- The classic kit's `step` pictures (`assets/painted`) have a flat cut where two paintings were joined;
+  the stage kit's are mended (`stage_eyes.MEND`).
 - The lighting keymap (`lighting/keymap.py`) is documentation-derived; ripple
   origins may need on-device nudging (cosmetic only).
 - **Pi access from Windows:** `tools/pi/find_pi.ps1` finds the Pi (read-only). `tools/pi/pi_run.ps1` runs

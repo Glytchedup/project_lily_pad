@@ -2,6 +2,7 @@
 
 --art-dir is a runtime asset root (contains painted/manifest.toml).
 --world-override expects plate, far_shore and near_water PNGs or WebPs.
+--stage writes stills of the stage, in daylight and by moonlight, as stage-<light>-<moment>.png.
 Each run at one --size writes into --out. Use separate output directories for comparisons.
 """
 
@@ -20,6 +21,7 @@ POND = (14, 26, 44)
 FPS = 60
 SEED = 319
 SCENARIOS = ("walk", "hop", "crossing", "peekaboo", "fireworks", "party", "count", "letters", "eyes")
+STAGE_LIGHTS = ("day", "moon")
 
 
 class StaticPond:
@@ -206,6 +208,105 @@ def _scene_frames(pygame, surface, eng, scenario, pond, out):
             pygame.image.save(surface, out / (captures[tick]+".png"))
 
 
+def stage_stills(pygame, surface, cfg, light, out):
+    """One evening on the stage, through the app's own loop steps, saved as it goes."""
+    import dataclasses
+
+    from lilypad.effects.assets import asset_root
+    from lilypad.input.base import KeyEvent
+    from lilypad.input.mapper import KeyMapper
+    from lilypad.stage import night, runtime
+
+    cfg = dataclasses.replace(cfg, stage=dataclasses.replace(cfg.stage, light=light))
+    engine = runtime.build_engine(surface.get_size(), cfg, root=asset_root(kiosk=False),
+                                  rng=random.Random(SEED))
+    audio = runtime.build_audio(cfg)
+    runtime.connect(engine, audio)
+    mapper = KeyMapper(chord_window=cfg.effects.chord_window)
+    held, tick = set(), 0
+
+    def spawn(action, now):
+        engine.spawn(action, now)
+        runtime.after_spawn(engine, audio, None, now)
+
+    def press(key, down=True):
+        now = tick / FPS
+        (held.add if down else held.discard)(key)
+        if down:
+            engine.wake(now)
+        for action in mapper.feed(KeyEvent(key, down, now)):
+            spawn(action, now)
+
+    def wait(seconds):
+        nonlocal tick
+        for _ in range(round(seconds * FPS)):
+            tick += 1
+            now = tick / FPS
+            for action in mapper.poll_holds(now):
+                spawn(action, now)
+            runtime.before_update(engine, audio, held, now)
+            engine.update(1 / FPS, now)
+            runtime.after_update(engine, audio, None, now)
+
+    def tap(key):
+        press(key)
+        wait(0.1)
+        press(key, False)
+
+    def until(phase):
+        for _ in range(int(2 * night.DUSK_SECONDS * FPS)):
+            if engine.phase == phase:
+                return
+            wait(1 / FPS)
+        raise RuntimeError(f"the stage never reached {phase}")
+
+    def save(moment):
+        engine.draw(surface)
+        pygame.image.save(surface, out / f"stage-{light}-{moment}.png")
+
+    try:
+        wait(1.0)
+        save("rest")
+        tap("C")
+        wait(2.0)
+        save("friend")
+        wait(2.5)                   # its name and its sound are over: the same key is a peek
+        tap("C")
+        wait(0.3)
+        save("peek")
+        wait(10.0)
+        tap("5")
+        wait(3.7)
+        save("ducklings")
+        wait(8.0)
+        tap("G")
+        wait(9.0)
+        engine.start_party(tick / FPS)
+        wait(3.0)
+        save("party")
+        engine.end_party(tick / FPS)
+        wait(2.0)
+        for key in cfg.stage.goodnight_combo:
+            press(key)
+            wait(0.2)                   # apart, or three keys at once are a palm slap
+        until("dusk")
+        for key in cfg.stage.goodnight_combo:
+            press(key, False)
+        wait(night.DUSK_SECONDS / 2)
+        save("mid-dusk")
+        until("goodnight")
+        wait(4.0)
+        save("goodnight")
+        until("night")
+        wait(1.0)
+        tap("K")
+        wait(2.0)
+        save("night")
+    finally:
+        engine.close()
+        audio.close()
+
+
 def run(args):
     # No lilypad or pygame imports before the selected source and SDL drivers.
     src = args.src.resolve()
@@ -251,7 +352,8 @@ def run(args):
             white.fill("white")
             white.blit(frog, (0, 0))
             pygame.image.save(white, args.out / "pip.png")
-        scenarios = SCENARIOS if args.all or not (args.scenario or args.pip or args.strip) else args.scenario
+        asked = args.scenario or args.pip or args.strip or args.stage
+        scenarios = SCENARIOS if args.all or not asked else args.scenario
         if scenarios or args.strip or args.all:
             configure_art(cfg, size, args.world_override)
         if args.all:
@@ -264,6 +366,12 @@ def run(args):
         pond = StaticPond(pygame, args.world_override, size) if args.world_override else None
         for scenario in scenarios:
             scene(pygame, surface, cfg, scenario, pond, args.out)
+        if args.stage:
+            out = args.out.resolve()
+            animal_art.set_art_mode(cfg.effects.animal_art, root=asset_root(kiosk=False))
+            os.chdir(src.parent)        # the app resolves its generated sounds from the repo root
+            for light in STAGE_LIGHTS:
+                stage_stills(pygame, surface, cfg, light, out)
     finally:
         pygame.quit()
 
@@ -278,6 +386,7 @@ def main(argv=None):
     p.add_argument("--pip-override", type=Path)
     p.add_argument("--pip", action="store_true")
     p.add_argument("--all", action="store_true")
+    p.add_argument("--stage", action="store_true", help="stills of the stage, in both lights")
     p.add_argument("--strip", action="append", default=[], metavar="ANIMAL")
     p.add_argument("--scenario", action="append", default=[], choices=SCENARIOS)
     p.add_argument("--out", type=Path, default=Path("work/capture"))

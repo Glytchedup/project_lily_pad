@@ -2,14 +2,53 @@
 # On the Pi this lives at /etc/lilypad/config.toml (install.sh copies it there);
 # in dev mode the copy in the repo root is used.
 
+[experience]
+# "stage"   : a page of a board book. One key brings one friend, one word, one sound.
+# "classic" : the busy pond, with giant letters, crossing animals and fireworks.
+# "shuffle" : the two take turns. It starts on the stage, and changes over each time the
+#             screen has gone dark by itself (never after a bedtime), so nobody sees it happen.
+mode = "shuffle"
+
+[stage]
+# Used when mode = "stage" or "shuffle".
+# The page: "day" or "moon" (moonlit from the start, for the evening).
+light = "day"
+# Nobody at the keys: after `attract_minutes` the friends put on a small show to say they are
+# still here, and after `night_minutes` more the sun sets, the page says night night and the
+# screen goes dark. Any key brings the day back at once. 0 = never, for either.
+attract_minutes = 5.0
+night_minutes = 5.0
+# In the show, a friend calls softly now and then.
+attract_calls = true
+# Music under the sunset.
+lullaby = true
+# The party: this many friends at once dance in a line on the bank, 5 at most, with petals, and
+# the keyboard lights breathe with the music. Fewer is lighter work. 0 = no line and none of
+# that: the friends only take turns, one at a time.
+party_dancers = 5
+# Bedtime, for a parent who wants play to end: after this many minutes of real play the sun
+# sets whatever the keys are doing, and that night stays (keys only show the sleeping page)
+# for `rest_minutes`. 0 = never. The goodnight gesture below starts the same bedtime by hand.
+wind_down_minutes = 0.0
+rest_minutes = 30.0
+# Seconds a friend stays after the last press that reached it.
+hold_seconds = 6.5
+# Print the friend's name on the bank.
+word = true
+# Parent's goodnight gesture: hold ALL of these for `goodnight_hold` seconds to start a
+# bedtime sunset, or to end a bedtime that has gone dark. At least two different keys, named as
+# in [escape] combo; a misspelled name never matches.
+goodnight_combo = ["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]
+goodnight_hold = 2.0
+
 [audio]
 # Master mute. true = no sound at all, regardless of volume.
 mute = false
 # 0.0 .. 1.0
 volume = 0.65
-# Speech source: "narrator" or "espeak".
+# Speech source: "narrator" or "espeak". The stage always uses the narrator.
 voice = "narrator"
-# Speak short phrases for animals and letters.
+# Speak short phrases for animals and letters. No effect on the stage.
 phrases = true
 # Count number-key shapes aloud.
 count_aloud = true
@@ -18,7 +57,8 @@ count_aloud = true
 # Every key plays a note of the C major pentatonic scale, laid out like a piano
 # across the keyboard: lower rows are lower notes, left to right climbs. That
 # scale has no clashing intervals, so any handful of keys pressed together is a
-# chord. false = no key notes (character cues and chimes only).
+# chord. false = no key notes (character cues and chimes only). On the stage this is the
+# quiet tap of each key.
 key_notes = true
 # Background instrumental tunes:
 #   "reward" — silence while playing, then a whole track has to be EARNED:
@@ -33,6 +73,8 @@ key_notes = true
 #              keypress, so playing is never competing with backing music
 #   "always" — loop continuously
 #   "off"    — never
+# On the stage "off" means no parties, and every other value means "reward". Its lullaby has
+# its own switch, [stage] lullaby.
 tunes = "reward"
 # Background music level, 0.0 .. 1.0. Separate from audio.volume, which sets
 # the level of the keypress cues.
@@ -76,6 +118,7 @@ bundled_tracks = true
 # Preferred reward music: "folder_first", "bundled" or "generated".
 reward_source = "folder_first"
 # Synchronize the keyboard, characters and fireflies to the reward track (120 BPM without a map).
+# On the stage it only decides whether the dance follows the track's beat map.
 party_show = true
 
 [display]
@@ -83,11 +126,13 @@ party_show = true
 dev_window = [1280, 720]
 # Target frames per second.
 fps = 60
-# Seconds of no keypresses before the idle "attract" animation starts.
+# Seconds of no keypresses before the pond's idle "attract" animation starts. The stage
+# has [stage] attract_minutes instead.
 idle_timeout = 60.0
-# Seconds of no keypresses before the screen goes fully black and the keyboard
-# lights go out — the app is still running, and the very next keypress brings
-# everything straight back. 0 disables sleeping entirely.
+# The pond only (the stage has [stage] night_minutes): seconds of no keypresses before
+# the screen goes fully black and the keyboard lights go out — the app is still running,
+# and the very next keypress brings everything straight back. 0 = the pond never sleeps,
+# and with mode = "shuffle" it then keeps its turn for good.
 #
 # This is a black picture, not a powered-down HDMI output: on a Pi 5 there is
 # no way to switch the output off from software (vcgencmd display_power is
@@ -162,7 +207,7 @@ backend = "auto"
 brightness = 0.9
 # Lighting frame rate (keyboard USB updates per second).
 fps = 30
-# Mirror on-screen animals on the keyboard LEDs.
+# Mirror on-screen animals on the keyboard LEDs. No effect on the stage.
 mirror_animals = true
 
 [escape]

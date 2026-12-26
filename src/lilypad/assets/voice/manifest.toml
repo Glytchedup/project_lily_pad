@@ -380,3 +380,191 @@ file = "praise/yay.ogg"
 
 [praise.you_found_it]
 file = "praise/you_found_it.ogg"
+
+[night.night]
+file = "night/night.ogg"
+
+[night.alligator]
+file = "night/alligator.ogg"
+
+[night.bear]
+file = "night/bear.ogg"
+
+[night.cow]
+file = "night/cow.ogg"
+
+[night.duck]
+file = "night/duck.ogg"
+
+[night.elephant]
+file = "night/elephant.ogg"
+
+[night.fox]
+file = "night/fox.ogg"
+
+[night.giraffe]
+file = "night/giraffe.ogg"
+
+[night.horse]
+file = "night/horse.ogg"
+
+[night.iguana]
+file = "night/iguana.ogg"
+
+[night.jellyfish]
+file = "night/jellyfish.ogg"
+
+[night.koala]
+file = "night/koala.ogg"
+
+[night.lion]
+file = "night/lion.ogg"
+
+[night.monkey]
+file = "night/monkey.ogg"
+
+[night.narwhal]
+file = "night/narwhal.ogg"
+
+[night.owl]
+file = "night/owl.ogg"
+
+[night.pig]
+file = "night/pig.ogg"
+
+[night.quail]
+file = "night/quail.ogg"
+
+[night.rabbit]
+file = "night/rabbit.ogg"
+
+[night.sheep]
+file = "night/sheep.ogg"
+
+[night.trex]
+file = "night/trex.ogg"
+
+[night.unicorn]
+file = "night/unicorn.ogg"
+
+[night.velociraptor]
+file = "night/velociraptor.ogg"
+
+[night.whale]
+file = "night/whale.ogg"
+
+[night.xrayfish]
+file = "night/xrayfish.ogg"
+
+[night.yak]
+file = "night/yak.ogg"
+
+[night.zebra]
+file = "night/zebra.ogg"
+
+[night.stegosaurus]
+file = "night/stegosaurus.ogg"
+
+[night.triceratops]
+file = "night/triceratops.ogg"
+
+[night.brachiosaurus]
+file = "night/brachiosaurus.ogg"
+
+[night.pterodactyl]
+file = "night/pterodactyl.ogg"
+
+# Each friend's own call, on the stage (a friend with no row here uses its synthetic cue).
+[calls.alligator]
+file = "calls/alligator.ogg"
+
+[calls.bear]
+file = "calls/bear.ogg"
+
+[calls.brachiosaurus]
+file = "calls/brachiosaurus.ogg"
+
+[calls.cow]
+file = "calls/cow.ogg"
+
+[calls.duck]
+file = "calls/duck.ogg"
+
+[calls.elephant]
+file = "calls/elephant.ogg"
+
+[calls.fox]
+file = "calls/fox.ogg"
+
+[calls.giraffe]
+file = "calls/giraffe.ogg"
+
+[calls.horse]
+file = "calls/horse.ogg"
+
+[calls.iguana]
+file = "calls/iguana.ogg"
+
+[calls.jellyfish]
+file = "calls/jellyfish.ogg"
+
+[calls.koala]
+file = "calls/koala.ogg"
+
+[calls.lion]
+file = "calls/lion.ogg"
+
+[calls.monkey]
+file = "calls/monkey.ogg"
+
+[calls.narwhal]
+file = "calls/narwhal.ogg"
+
+[calls.owl]
+file = "calls/owl.ogg"
+
+[calls.pig]
+file = "calls/pig.ogg"
+
+[calls.pterodactyl]
+file = "calls/pterodactyl.ogg"
+
+[calls.quail]
+file = "calls/quail.ogg"
+
+[calls.rabbit]
+file = "calls/rabbit.ogg"
+
+[calls.sheep]
+file = "calls/sheep.ogg"
+
+[calls.stegosaurus]
+file = "calls/stegosaurus.ogg"
+
+[calls.trex]
+file = "calls/trex.ogg"
+
+[calls.triceratops]
+file = "calls/triceratops.ogg"
+
+[calls.unicorn]
+file = "calls/unicorn.ogg"
+
+[calls.velociraptor]
+file = "calls/velociraptor.ogg"
+
+[calls.whale]
+file = "calls/whale.ogg"
+
+[calls.xrayfish]
+file = "calls/xrayfish.ogg"
+
+[calls.yak]
+file = "calls/yak.ogg"
+
+[calls.zebra]
+file = "calls/zebra.ogg"
+
+# The music box under the sunset. It is streamed from its file and never decoded whole.
+[night.lullaby]
+file = "night/lullaby.ogg"

@@ -129,3 +129,65 @@
 | praise/wow.ogg | elevenlabs/eleven-v4 | sarah | 2026-11-25 | AI-generated narration |
 | praise/yay.ogg | elevenlabs/eleven-v4 | sarah | 2026-11-25 | AI-generated narration |
 | praise/you_found_it.ogg | elevenlabs/eleven-v4 | sarah | 2026-11-25 | AI-generated narration |
+| night/night.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/alligator.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/bear.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/cow.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/duck.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/elephant.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/fox.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/giraffe.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/horse.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/iguana.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/jellyfish.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/koala.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/lion.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/monkey.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/narwhal.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/owl.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/pig.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/quail.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/rabbit.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/sheep.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/trex.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/unicorn.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/velociraptor.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/whale.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/xrayfish.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/yak.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/zebra.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/stegosaurus.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/triceratops.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/brachiosaurus.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| night/pterodactyl.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| calls/alligator.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/bear.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/brachiosaurus.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/cow.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/duck.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/elephant.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/fox.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/giraffe.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/horse.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/iguana.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/jellyfish.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/koala.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/lion.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/monkey.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/narwhal.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/owl.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/pig.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/pterodactyl.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/quail.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/rabbit.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/sheep.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/stegosaurus.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/trex.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/triceratops.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/unicorn.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/velociraptor.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/whale.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/xrayfish.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/yak.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/zebra.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| night/lullaby.ogg | google/lyria-3-pro-preview | - | 2026-12-25 | AI-generated music |

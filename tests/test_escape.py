@@ -52,3 +52,12 @@ def test_hold_progress():
     h.update(ALL, 0.0)
     assert 0.49 < h.hold_progress(2.5) < 0.51
     assert h.hold_progress(99.0) == 1.0
+
+
+def test_a_combo_that_need_not_be_held_leaves_and_shows_a_full_bar():
+    h = EscapeHatch(combo=COMBO, hold_seconds=0.0)
+    assert h.hold_progress(1.0) == 0.0
+    fired = [h.update(ALL, 1.0)]
+    assert h.hold_progress(1.0) == 1.0          # asked in the very frame the keys went down
+    fired.append(h.update(ALL, 1.1))
+    assert any(fired) and h.hold_progress(1.1) == 1.0

@@ -1,5 +1,9 @@
 # Classic play. Select this profile with --config config.legacy.toml.
 
+[experience]
+# This profile is the classic app.
+mode = "classic"
+
 [audio]
 # Master mute. true = no sound at all, regardless of volume.
 mute = false

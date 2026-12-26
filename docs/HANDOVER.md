@@ -1,55 +1,74 @@
-# Handover: Lily Pad after the 2026-11-26 Pi deploy
+# Handover: Lily Pad, the stage with its idle ladder, taking turns with the pond
 
-_Written 2026-11-26 at the end of the deploy session._
+_Written 2026-12-26, at the end of the session that finished draft PR #8._
 
 ## Goal
 
-Dave wanted a big visual upgrade of the toddler app on the Raspberry Pi: painted art, Lily, storybook cards, the album, parties, the parade and the narrator. He then asked for the Pi to start correctly however it gets power-cycled or reset. Both are done and deployed. What remains is optional follow-up work: performance tuning, porting features from the August branch, the letter V repaint and a tagged release.
+A first-principles redesign of the toddler keyboard toy for a 20-month-old, on the exploratory branch
+`explore/toddler-first-redesign` (draft PR https://github.com/Glytchedup/project_lily_pad/pull/8 into
+`main`). It is built: the stage, the idle show, the nap any key ends, taking turns with the pond, and a
+recorded call for each of the 30 friends with one lullaby, and a dance line for the party (D53).
 
 ## State
 
-- **The Pi runs `71dbbd1` (main) and is locked.**
-  - It shows `overlayroot overlay` and `/boot/firmware` is `ro`, and `lilypad` is active.
-  - Dave played it hands-on and reported "everything is working good".
-  - Cold boot passed with the monitor unplugged and the Pi powered on first.
-  - `main` is ahead of the card by docs and CI commits only. Nothing needs a redeploy.
-- **Boot robustness (`1f1de52`).** `install.sh` saves the attached monitor's EDID to `/lib/firmware/edid/lilypad-HDMI-A-2.bin` and adds `drm.edid_firmware=HDMI-A-2:edid/lilypad-HDMI-A-2.bin` to `cmdline.txt`.
-  - Without the pin, a Pi that boots before the monitor invents a CVT 1080p timing (172.8 MHz). The ASUS VE276 shows that as "out of range", and HDMI audio fails with error 524.
-  - The card already had the overlay, `fsck.repair=yes`, `video=...@60D`, getty off, sysrq 0 and `Restart=on-failure`.
-- **Remote screen view (`fd73bc6`).** `sudo kill -USR1 $(systemctl show lilypad -p MainPID --value)` writes `/run/lilypad/frame.png`, which lives in RAM, so nothing touches the card. Verified live on the Pi.
-- **Tools.** `tools/pi/find_pi.ps1` finds the Pi. `tools/pi/pi_run.ps1` covers the rest:
-  - `-Script` / `-Command` run a script on the Pi.
-  - `-Restart` always ends with the app running.
-  - `-Fetch` copies a file off the Pi with scp.
-- **Installer.** `install.sh` now runs `apt-get install --no-upgrade` (`750c836`), so a deploy never moves system packages again.
-- **CI (`0a9dad1`).** GitHub Actions runs pytest and `--smoke 6` on Python 3.11 and 3.13, plus `bash -n` and `shellcheck -S error` on `install.sh`. It is green as of `603ba90`.
-- **Tests.** The local suite has 1780 passed, 6 skipped.
-- **Bench on the Pi at 1080p (VERIFY §7c).** All three scenarios miss the 16.7 ms p95 target:
-  - party: 58.6 fps, p95 17.1 ms
-  - heavy: 54.2 fps, p95 20.5 ms
-  - parade: 55.9 fps, p95 24.9 ms
-
-  The engine's `min_scale` hit its 0.25 floor in all three. There is no on-device baseline for the old build.
-- **Ground-Zero.** PR https://github.com/Glytchedup/Ground-Zero/pull/20 (branch `lily-pad/visual-upgrade-2026-11-25`) carries the registry updates. It is open and needs merging.
+- **Checked on the PC only.** The PR body has the results; CLAUDE.md, "The stage", has the commands.
+- **Not checked:** nothing has run on the Pi, and nobody has judged the calls, the lullaby or the mix by
+  ear. `VERIFY.md` section 7d is the list for the device.
+- **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
+  (sections 1 to 15), SPEC-16 wins. Reasons are `PLAN.md` D45 to D53.
+- **Money:** $3.57 of the $15 is spent (`work/spend-toddler.json`, git-ignored). The OpenRouter account
+  has about $0.6 left, and at that level it refuses parallel requests: send one at a time.
 
 ## Next step
 
-1. **Ask Dave which follow-up he wants first.** Nothing is broken. The candidates are:
-   - **Frame rate:** an A/B of `effects.fx_style = "glow"` on the Pi.
-     - Use `python -m lilypad.bench --scenario party --display --config <temp copy>`, so `/etc` stays untouched.
-     - It stops the app, so ask Dave first, and use `pi_run.ps1 -Restart`.
-   - **Port features from `worktree-improvements-and-testing` (PR #4).** Do them one feature at a time with tests, in this order:
-     1. `--doctor`
-     2. HDMI audio
-     3. punctuation shapes
-     4. backend tests
+Dave plays with it (`python -m lilypad --dev`) and listens. Then he decides on merging and on the Pi.
+An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic until that file gets
+`[experience] mode = "shuffle"`. A config copied from an earlier state of this branch has
+`wind_down_minutes = 10.0`; set it to `0.0`, or play ends after ten minutes.
 
-     Skip what `main` already covers (screen sleep, Pip's gaze). Close PR #4 when done.
-   - **Letter V repaint** (about $0.15): see Parked.
-   - **First tagged release:** everything is still under `[Unreleased]`.
-2. Merge Ground-Zero PR #20, or update it when the next steps change.
+## Parked / accepted
 
-**Deploy recipe**, for the next time code must reach the Pi. Production rules apply: name the target and scope and get Dave's go in that session. Steps marked **(stops app)** take the kiosk down, so the go must cover them.
+- **Dave's 11 songs have beat maps on this PC only** (`music/*.beats.json`, git-ignored): copy them to
+  the Pi with the songs. `tools/art/beatmap.py`'s own tempo guess was off for some, so pass `--bpm`,
+  and set `PYTHONIOENCODING=utf-8` for file names with special characters.
+- **The parent's goodnight gesture still locks** (both Shifts + Enter, 2 s) for `rest_minutes`. Only a
+  nap is ended by any key.
+- **During a change-over nobody reads the keyboard.** An exit hold begun in it counts from its end; one
+  begun and released inside it is missed; a goodnight combo pressed in it must be pressed again.
+- **On a digit that wakes the pond,** the hello takes the place of "one". Older than this branch.
+- **A key pressed in the last moment of a bedtime's fade** can ring for about a second in the dark.
+- **From reading only, never seen:** a tap lost to a full queue while another key stays held can go
+  unnoticed; a keyboard that fails once to say what is held needs those keys pressed again; a USB fault on the very frame the keyboard lights go out could
+  leave them lit; `music.tunes = "always"` plays on for the 5 s of dark before the pond's change-over.
+- The duck and the sheep lift 4 to 7 px clear of the grass at the top of a peekaboo pop. Small walkers
+  still glide a little on each pose. The classic kit's own `step` pictures keep their flat cut.
+- The pond's turn keeps its synthesised animal cues.
+- **Ground-Zero** (`registry/projects/project-lily-pad.yaml`) does not mention the stage yet; update it
+  when the PR merges or reaches the Pi.
+- **PR #4** (`worktree-improvements-and-testing`, August) is ported feature by feature, never merged.
+- **From the November handover:** the painted letter V keeps its old pattern (a paid one-sheet job;
+  confirm the spend first); the bundled songs' beat maps have no drop markers; with
+  `reward_source = "folder_first"` the Pi plays the parent's own songs before the bundled ones.
+
+## Environment
+
+- **Dev box:** Windows 11, `C:/Python314/python.exe`. Tests need
+  `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy` and `-p no:cacheprovider`. Linux runs go through
+  `wsl -d Debian -- bash -lc 'cd /mnt/c/Github_Repos/project_lily_pad && PYTHONPATH=src ... ~/lp-venv257/bin/python -m pytest ...'`.
+- **Paid generation** goes through `tools/art/orc.py` (OpenRouter, with the ledger and cap in the
+  variables `OPENROUTER_ENV_FILE`, `COLLAGE_SPEND_CAP`, `LILYPAD_ART_SPEND`). The ElevenLabs key and the ElevenLabs and Higgsfield connectors bill
+  other accounts that the $15 cap does not see: ask Dave before using them.
+- **Codex:** name the model on every launch; gate on
+  `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
+  `~/.claude/hooks/reap-codex-brokers.ps1`.
+- **Pi access:** `lilypad.local` (IPv6 mDNS; Ethernet `end0` is `192.168.0.131/24`), user `pi`, key
+  `~/.ssh/lilypad_ed25519`, passwordless sudo, Git's `ssh.exe`/`scp.exe`. `tools/pi/find_pi.ps1` finds
+  it; `tools/pi/pi_run.ps1` runs scripts (`-Script`, `-Command`), restarts (`-Restart`) and fetches.
+- **Monitor:** ASUS VE276 on DRM `HDMI-A-2`; its ALSA card is card 1.
+
+**Deploy recipe**, for when code must reach the Pi. Production rules apply: name the target and scope
+and get Dave's go in that session. Steps marked **(stops app)** take the kiosk down, so the go must
+cover them.
 
 1. Read-only checks: `pwsh tools/pi/find_pi.ps1`, then `pi_run.ps1 -Command 'findmnt -no SOURCE,FSTYPE /; cd ~/project_lily_pad && git status --short && git log --oneline -1; free -m'`.
 2. **(stops app)** Unlock: `sudo systemctl stop lilypad; sudo raspi-config nonint do_overlayfs 1; sudo systemctl reboot`. Afterwards root must be `ext4`.
@@ -67,47 +86,27 @@ Dave wanted a big visual upgrade of the toddler app on the Raspberry Pi: painted
    - a `kill -USR1` frame dump looks right
 6. **(stops app)** Bench (`lilypad.bench --display`) and any red-screen display test.
 
-## Parked / blocked
-
-- **Letter V art.** The painted letter V still has the old teal-with-orange-stripes pattern, which doesn't match the new raptor.
-  - The fix is one 6-letter sheet job via `work/prod/make_letters.py`, with V's `PAT` entry changed.
-  - It's paid generation, so re-confirm the spend cap with Dave first.
-- **Party drop markers.** The bundled songs' beat maps have no drop markers, so the drop flash never fires on real songs. Whether to hand-author them is an open decision.
-- **Personal music plays first.** `/opt/lilypad/music` holds Dave's 11 OneRepublic instrumentals. With `reward_source = "folder_first"`, parties play those before the bundled anthems. Dave knows; no change has been asked for.
-- **The earlier black screen.** The monitor once showed a lit black screen with no "No signal" message, while the Pi was driving a healthy 148.5 MHz signal. Even solid red and green test fills didn't appear. Power-cycling the monitor fixed it. The cause was monitor state; nothing on the Pi needs changing.
-- **Stale file on the Pi.** `/etc/lilypad/config.toml.real` (Aug 29) and `config.toml.4b43ca6` are unused backups. Both are harmless.
-
-## Environment
-
-- **Pi access:**
-  - `lilypad.local`, which resolves over IPv6 mDNS; Ethernet `end0` is `192.168.0.131/24`, a different subnet from the dev PC's Wi-Fi.
-  - user `pi`, key `~/.ssh/lilypad_ed25519`, passwordless sudo
-  - Git's `ssh.exe`/`scp.exe` in `C:\Program Files\Git\usr\bin`
-- **Monitor:** ASUS VE276 on DRM `HDMI-A-2`, which is the board's HDMI1 port, the micro-HDMI socket farther from USB-C. Its ALSA card is card 1.
-- **Dev box:**
-  - Python is `C:/Python314/python.exe`.
-  - Tests need `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`.
-  - There's no `shellcheck` locally; CI runs it.
-- **Paid art tools** are in the git-ignored `work/`. See `CLAUDE.md` and the [[visual-upgrade-run-2026-11-25]] memory. The earlier $40 cap was for that run only.
-- **Ground-Zero clone:** `C:/Github_Repos/Ground-Zero`, branch `lily-pad/visual-upgrade-2026-11-25`, with its git identity set repo-locally.
-
 ## Decisions
 
-These are settled; don't reopen them.
-- `main` is the only official branch. Features from the August branch are ported one at a time; it is never merged.
-- Party rule: 8 distinct animals; 120 s gap from the last party's end; the first party has no gap.
-- The EDID pin is the fix for boot order. Re-run `install.sh` after changing monitors.
-- Deploys never upgrade system packages (`--no-upgrade`). Upgrades are a separate, deliberate step.
-- Remote diagnosis of the screen uses the SIGUSR1 frame dump before anyone is asked to look at the monitor.
-- Idle timings stay at the defaults: attract mode at 60 s, screen sleep at 300 s.
-- V is a feathered raptor with an orange kitten rider, with no claws or teeth. The narrator says "A" and "E". Lily's likeness is public by Dave's choice.
+Settled; a fresh session builds on them.
 
-## Files touched this session
-
-- `install.sh`: EDID pin, `--no-upgrade`, SC1087 brace fix
-- `src/lilypad/frame_dump.py`, `src/lilypad/__main__.py`, `tests/test_frame_dump.py`: SIGUSR1 frame dump
-- `deploy/lilypad.service`: `RuntimeDirectory=lilypad`
-- `tools/pi/pi_run.ps1`: remote run, restart and fetch helper (new)
-- `.github/workflows/ci.yml`: CI (new)
-- `CLAUDE.md`, `CHANGELOG.md`, `VERIFY.md`, `docs/HANDOVER.md`: docs
-- Ground-Zero `registry/projects/project-lily-pad.yaml`: deploy recorded, next steps
+- **The stage** is the answer to the redesign: one friend at a time in front of the sun, its name
+  printed and spoken once, daylight by default. Classic frames stay byte-identical and
+  `effects/engine.py` is not edited. PLAN D45 to D48 hold the reasons.
+- **A nap is not a bedtime.** An evening that nobody asked for is woken by any raw key, and the press
+  that wakes it acts. An evening the parent asked for keeps today's lock. Both idle times are settings.
+- **The stage has one darkness, the night.** It stops reading `display.sleep_timeout`.
+- **Taking turns happens in one process, when the screen goes black,** so the waking key is instant.
+  The display, the keyboard grab, the lighting device and the play card's stats are kept; only the
+  engine, the audio and the lighting wrapper change. A restart of the process was rejected: it would
+  release the grab and lose the play card.
+- **The idle show is the stage's form of the running animals:** small friends crossing along the bank,
+  and now and then one rising at full size with its word. Mostly silent.
+- **The money goes on each friend's own sound first, then one lullaby,** on the ledgered route.
+  `ANIMAL_VOICES` is left alone because classic imports it; the calls are a stage-only kit with the
+  synth cue as fallback.
+- **Reference aesthetics** (Dave left the placeholder empty): a calm open-ended digital toy, a single
+  friendly hero, a picture-book spread. No image prompt names an existing show or character.
+- **Lily's pictures are never sent to an outside service** without Dave saying so.
+- From November, still true: `main` is the only official branch; party rule is 8 distinct animals with
+  a 120 s gap; deploys never upgrade system packages; the EDID pin fixes boot order.

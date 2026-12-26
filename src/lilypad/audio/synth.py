@@ -337,7 +337,7 @@ def cues_stale(dest: Path) -> bool:
         return True
     try:
         return version_file.read_text(encoding="ascii").strip() != str(CUE_VERSION)
-    except OSError:
+    except (OSError, ValueError):       # unreadable, or not text (a corrupted card): build anew
         return True
 
 

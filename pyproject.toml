@@ -36,6 +36,7 @@ lilypad = ["assets/silhouettes/*.svg", "assets/silhouettes/*.md"]
 # Setuptools discovers the asset directories as namespace packages under src/.
 # Recursive patterns cover manifests at the root and assets nested by creature or mood.
 "lilypad.assets.painted" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]
+"lilypad.assets.stage" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]
 "lilypad.assets.world" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]
 "lilypad.assets.storybook" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]
 "lilypad.assets.fx" = ["**/*.webp", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.toml", "**/*.md", "**/*.json", "**/*.wav", "**/*.ogg", "**/*.mp3"]

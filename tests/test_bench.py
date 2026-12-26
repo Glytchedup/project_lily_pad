@@ -99,3 +99,92 @@ def test_cache_counts_unique_normal_mirrored_and_mini_surfaces(monkeypatch):
         monkeypatch.setattr(bench.animal_art, name, cache)
     assert bench._sprite_cache_bytes() == 2 * (4 * 3 * 5) + 3 * 2 * 4
     assert caches == ({"idle": animal, "step": animal}, {"mirrored": flip}, {"mini": mini})
+
+
+@pytest.mark.parametrize("scenario", ["busy", "party"])
+def test_headless_cli_replays_the_stage(tmp_path, scenario):
+    out = tmp_path / "out.json"
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, PYTHONPATH=str(root / "src"))
+    subprocess.run([sys.executable, "-m", "lilypad.bench", "--mode", "stage", "--scenario", scenario,
+                    "--seconds", "1", "--size", "320x180", "--config", str(root / "config.toml"),
+                    "--json", str(out)], check=True, env=env, cwd=root, timeout=120)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["mode"] == "stage" and result["scenario"] == scenario and result["frames"] == 60
+    ms = result["frame_ms"]
+    assert 0 < ms["p50"] <= ms["p95"] <= ms["p99"] <= ms["max"]
+    assert result["picture_bytes_total"] == sum(result["picture_bytes"].values()) > 0
+    if scenario == "busy":
+        assert result["animal_spawns"][0]["animal"] == "cow"
+
+
+def test_the_show_scene_measures_the_idle_show(monkeypatch):
+    """Under a config that lets the stage and the pond take turns, with no ``--mode``."""
+    from dataclasses import replace
+
+    from lilypad.config import load
+    from lilypad.stage import idleshow
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(root)
+    cfg = load(root / "config.toml")
+    cfg = replace(cfg, experience=replace(cfg.experience, mode="shuffle"))
+    clock, seen, reports = [0.0], set(), []
+    monkeypatch.setattr(bench, "load", lambda path: cfg)
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(bench.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(pygame, "quit", lambda: None)
+    for module, name in ((bench.animal_art, "set_art_mode"), (bench.critter, "set_pip_art")):
+        monkeypatch.setattr(module, name, lambda *a, **kw: None)     # the pond's, for this whole process
+    draw, measure = idleshow.IdleShow.draw, bench._measure_stage
+
+    def drawn(show, *args):
+        seen.update(how for _, how in show.figures)
+        draw(show, *args)
+
+    monkeypatch.setattr(idleshow.IdleShow, "draw", drawn)
+    monkeypatch.setattr(bench, "_measure_stage", lambda *a: reports.append(measure(*a)) or reports[-1])
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    assert bench.main(["--scenario", "show", "--seconds", "40", "--size", "160x90"]) == 0
+    report, = reports
+    assert report["mode"] == "stage" and set(report["phase_frame_ms"]) == {"day"}
+    assert report["seconds"] == 40.0 and report["animal_spawns"] == [] and seen == {"cross", "peek"}
+
+
+def test_the_stage_evening_runs_from_the_combo_to_the_end_of_the_fade(monkeypatch):
+    import random
+
+    from lilypad.config import load
+    from lilypad.lighting import make_backend
+    from lilypad.stage import night, runtime
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(root)
+    screen = pygame.Surface((160, 90))
+    cfg = load(root / "config.toml")
+    engine = runtime.build_engine((160, 90), cfg, root=root / "src/lilypad/assets", rng=random.Random(1))
+    lighting = runtime.build_lighting(make_backend("mock"), cfg)
+    audio = runtime.build_audio(cfg)
+    runtime.connect(engine, audio)
+    clock = [0.0]
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(bench.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    try:
+        report = bench._measure_stage(engine, audio, lighting, screen, "evening", 1.0, cfg)
+        assert engine.phase == "night" and engine.asleep
+    finally:
+        lighting.close()
+        audio.close()
+        engine.close()
+    assert set(report["phase_frame_ms"]) >= {"dusk", "goodnight", "fade", "night"}
+    assert report["seconds"] > night.DUSK_SECONDS + night.FADE_AT + night.FADE_SECONDS
+
+
+@pytest.mark.parametrize("argv", [["--mode", "stage", "--scenario", "heavy"],
+                                  ["--mode", "classic", "--scenario", "evening"],
+                                  ["--mode", "classic", "--scenario", "show"]])
+def test_a_scene_of_the_other_mode_is_refused(argv, capsys):
+    with pytest.raises(SystemExit):
+        bench.main(argv)
+    assert "add --mode" in capsys.readouterr().err

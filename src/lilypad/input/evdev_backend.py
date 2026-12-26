@@ -27,8 +27,10 @@ class EvdevInputBackend:
         default for a locked-down appliance."""
         self._name_filter = name_filter
         self._devices: list = []
-        self._held: set[str] = set()
+        self._held: dict[str, set[str]] = {}    # by device path: the keys that are down on it
         self.quit_requested = False  # parity with the SDL backend
+        #: The last poll found that keys had gone down and up again unseen, and cannot say which.
+        self.keys_lost = False
 
     def start(self) -> None:
         import evdev
@@ -55,6 +57,7 @@ class EvdevInputBackend:
                 continue
             log.info("grabbed %s (%s)", path, dev.name)
             self._devices.append(dev)
+            self._held[dev.path] = set()
 
         if not self._devices:
             raise RuntimeError(
@@ -66,40 +69,83 @@ class EvdevInputBackend:
         from evdev import ecodes
 
         events: list[KeyEvent] = []
+        self.keys_lost = False
         if not self._devices:
             return events
         readable, _, _ = select.select(self._devices, [], [], 0)
         now = time.monotonic()
         for dev in readable:
+            held = self._held[dev.path]
+            before = len(events)
+            dropped = skipping = touched = False
             try:
                 for ev in dev.read():
-                    if ev.type != ecodes.EV_KEY:
+                    if ev.type == ecodes.EV_SYN:
+                        # Nobody read for so long that the kernel threw its queue away. What
+                        # follows, up to the next report, is the rest of a report it cut in two.
+                        if ev.code == ecodes.SYN_DROPPED:
+                            dropped = skipping = True
+                        elif ev.code == ecodes.SYN_REPORT:
+                            skipping = False
+                            touched = touched or ev.value == 0       # 1: only a key repeating
+                        continue
+                    if ev.type != ecodes.EV_KEY or skipping:
                         continue
                     if ev.value == 2:  # key repeat — mapper ignores anyway
                         continue
-                    keyname = ecodes.KEY.get(ev.code)
-                    if keyname is None:
+                    name = self._name(ev.code)
+                    if name is None:
                         continue
-                    if isinstance(keyname, list):  # some codes alias
-                        keyname = keyname[0]
-                    name = keyname.removeprefix("KEY_")
                     pressed = ev.value == 1
-                    if pressed:
-                        self._held.add(name)
-                    else:
-                        self._held.discard(name)
-                    events.append(KeyEvent(name=name, pressed=pressed, ts=now))
+                    if dropped and pressed == (name in held):
+                        events.append(self._turn(held, name, not pressed, now))  # it was thrown away
+                    events.append(self._turn(held, name, pressed, now))
             except OSError as exc:
                 log.warning("device %s vanished: %s", dev.path, exc)
                 self._drop(dev)
+                events += [self._turn(held, name, False, now) for name in sorted(held)]
+                continue
+            if dropped:
+                # Only now that every event is used: asking empties the queue of older ones.
+                down = self._down_now(dev)
+                events += [self._turn(held, name, False, now) for name in sorted(held - down)]
+                events += [self._turn(held, name, True, now) for name in sorted(down - held)]
+                # A key still held may have filled the queue all by itself, with its repeats.
+                if (touched or not held) and not any(ev.pressed for ev in events[before:]):
+                    self.keys_lost = True
         return events
 
+    @staticmethod
+    def _name(code: int) -> str | None:
+        from evdev import ecodes
+
+        keyname = ecodes.KEY.get(code)
+        if isinstance(keyname, (list, tuple)):  # some codes alias
+            keyname = keyname[0]
+        return keyname.removeprefix("KEY_") if keyname is not None else None
+
+    @staticmethod
+    def _turn(held: set[str], name: str, pressed: bool, now: float) -> KeyEvent:
+        (held.add if pressed else held.discard)(name)
+        return KeyEvent(name=name, pressed=pressed, ts=now)
+
+    def _down_now(self, dev) -> set[str]:
+        """The keys the kernel says are down. If it does not say, none: a key wrongly taken for
+        held would stay so for good. A device that has gone is dropped by the next read."""
+        try:
+            codes = dev.active_keys()
+        except OSError as exc:
+            log.warning("device %s does not say which keys are down: %s", dev.path, exc)
+            return set()
+        return {name for code in codes if (name := self._name(code)) is not None}
+
     def held_keys(self) -> frozenset[str]:
-        return frozenset(self._held)
+        return frozenset().union(*self._held.values())
 
     def _drop(self, dev) -> None:
         if dev in self._devices:
             self._devices.remove(dev)
+        self._held.pop(dev.path, None)
         try:
             dev.close()
         except OSError:

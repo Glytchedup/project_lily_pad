@@ -39,4 +39,6 @@ class EscapeHatch:
         """0..1 fraction of the hold completed (for a subtle on-screen cue)."""
         if self._combo_down_since is None:
             return 0.0
+        if self.hold_seconds <= 0:
+            return 1.0
         return min(1.0, (now - self._combo_down_since) / self.hold_seconds)

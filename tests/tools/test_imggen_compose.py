@@ -193,8 +193,8 @@ def test_legacy_ledger_shared_key_delta_and_headers(monkeypatch, ledger, tmp_pat
     req, = requests
     headers = {k.lower(): v for k, v in req.header_items()}
     assert headers["authorization"] == "Bearer synthetic-from-file"
-    assert headers["http-referer"] == "https://localhost/lilypad-art"
-    assert headers["x-title"] == "lilypad-art" and "synthetic" not in ledger.read_text()
+    assert headers["http-referer"] == "https://localhost/"
+    assert headers["x-title"] == "art-tools" and "synthetic" not in ledger.read_text()
     with pytest.raises(ValueError, match="different OpenRouter key"):
         orc.chat("m", [], est=0.01)
 
