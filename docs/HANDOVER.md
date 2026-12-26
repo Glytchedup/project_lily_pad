@@ -17,38 +17,43 @@ on the same network.
 - **Tests:** 7799 passed, 7 skipped on Windows; 7689 passed, 16 skipped on Linux (WSL).
 - **Dave played it on the PC** and said "Looks good", dance line included.
 - **Bench on the PC, 1080p, party, p99 frame:** 3.2 ms with five dancers, 2.6 with three, 2.0 with none.
-- **Not checked:** nothing has run on the Pi (last known there: `2e612a8`, 2026-11-26).
+- **On the Pi:** it runs, but only until the next restart (see Next step). Nobody has judged the sound or the look there.
 - **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
   (sections 1 to 15), SPEC-16 wins.
 
 ## Next step
 
-**Once this PC is on the Pi's network, run `pwsh -NoProfile -File tools/pi/find_pi.ps1`.** Then:
+**The Pi's card is failing: write a new one, and do not install anything more on this one.**
 
-1. Get Dave's go for the Pi in the new session. On 2026-12-26 he approved, for `lilypad`: installing
-   Tailscale and the new version, copying his songs, and two restarts. The production rule wants it
-   again in a new session. Someone should be near the Pi for the restarts.
-2. Read-only checks (step 1 of the deploy recipe below). Also note which branch the checkout is on,
-   free space, `/etc/lilypad/config.toml`, and whether `/opt/lilypad/music` has songs already.
-3. Unlock and restart (recipe step 2). Root is read-only until then, so nothing installed earlier lasts.
-4. Tailscale: install it on the Pi with its official installer, run `sudo tailscale up`, and give Dave
-   the sign-in link to approve. Its state is in `/var/lib/tailscale`, so sign in before the card is
-   locked again. A locked card also forgets later changes to that state: tell Dave about turning off
-   key expiry for `lilypad` in the Tailscale admin page, and check that it still connects after the
-   relock restart. This PC needs Tailscale too, on the same account (see Environment).
-5. Songs: copy this PC's `music/` (11 MP3s and 11 `.beats.json`, 37 MB) to `~/project_lily_pad/music` on
-   the Pi before `install.sh`, which copies that folder to `/opt/lilypad/music`. Use a tar file: some
-   names have special characters. Look at what is there first and keep it.
-6. Install from `main` (recipe step 3).
-7. Back up `/etc/lilypad/config.toml`, then bring it up to the repo's `config.toml`. `install.sh` keeps
-   the old file, and without `[experience] mode = "shuffle"` the Pi stays on the pond. If the file already
-   has a `[stage]` table with `wind_down_minutes = 10.0`, set `0.0`, or play ends after ten minutes.
-8. Measure with the service stopped: `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --mode stage
-   --scenario party --display` (and `busy`, `show`, `evening`). If the party does not hold 60 fps, set
-   `[stage] party_dancers = 3` and measure again; `0` is the party without the line.
-9. Relock (recipe step 5), then go through `VERIFY.md` section 7d with Dave: sound, the real keyboard's
-   lights, the dance on the TV.
-10. Update the Ground-Zero registry (below) and the memory notes.
+What happened on 2026-12-26, with Dave's approval: the card was unlocked, Tailscale and `main` (`0a548ca`)
+were installed, the settings moved to the repo's `config.toml` (`mode = "shuffle"`; the old file is
+`/etc/lilypad/config.toml.71dbbd1`), the 11 beat maps were copied, and the card was locked again. After that
+restart the toy could not start: files written that day read back damaged.
+
+- Four damaged installed files: pygame's `_camera`, `libFLAC` and `libharfbuzz`, and
+  `lilypad/assets/music/frog_parade.ogg`. Also two git objects in `~/project_lily_pad`, ext4 directory
+  errors (105 counted) and about 750 missing documentation files.
+- Two of Dave's songs on the Pi had damaged ends from August. The venv dates from the August install
+  that damaged nine files (memory note `pi-sd-corruption-install`), so it is the same card.
+- **The toy runs now from a repair held in memory** (pygame reinstalled and the anthem copied while the
+  card is locked). **A restart or power cut loses it, and the toy will not start.** To repeat it:
+  `pwsh -NoProfile -File tools/pi/pi_run.ps1 -Script work/pi/ramfix.sh -Restart` (it needs
+  `/tmp/frog.ogg` and `/tmp/rec.py` on the Pi: see `work/pi/diag.sh` for the checker).
+
+Then:
+
+1. Dave gets a new microSD (32 GB, A2, SanDisk or Samsung) and tries another power supply: the kernel logs
+   undervoltage again and again while the toy runs, not only at start.
+2. Write the new card on the PC (memory note `pi-headless-flash`), `sudo ./install.sh`, copy `music/`
+   with its beat maps, install Tailscale and sign it in **before** locking the card. Match the songs' names:
+   a beat map must be named exactly like its song.
+3. Before locking, drop the caches, compare the installed files with their wheel `RECORD`, and restart once.
+   A file can look fine until the restart, because it is read from memory.
+4. `VERIFY.md` section 7d with Dave, then the Ground-Zero registry.
+
+Measured on the Pi at 1080p on the monitor, with undervoltage throttling on: party 59.3 fps (p95 17.4 ms,
+p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 59.6 (14.3, 16.3); show 59.8
+(9.7, 9.8). The stage's memory peaked at 371 MB; the change to the pond took 1.8 s and left 480 MB free.
 
 ## Parked / accepted
 
@@ -89,7 +94,7 @@ on the same network.
 - **Codex:** name the model on every launch; gate on
   `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
   `~/.claude/hooks/reap-codex-brokers.ps1`.
-- **Tailscale** was not on this PC on 2026-12-26 (`winget install --id Tailscale.Tailscale -e`, then Dave signs
+- **Tailscale:** the Pi is signed in as `lilypad`, `100.96.9.54` (key expires 2027-06-24). It was not on this PC on 2026-12-26 (`winget install --id Tailscale.Tailscale -e`, then Dave signs
   in). He has an account in use on another device.
 - **Try the party on the PC:** `python -m lilypad --dev --config work/party.toml` (five animals earn it;
   `work/` is git-ignored).
