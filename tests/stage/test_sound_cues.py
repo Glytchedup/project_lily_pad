@@ -66,8 +66,9 @@ def test_the_boing_plays_at_gain_0_35(audio):
     assert play(audio, Cue(kind="boing", gain=1.0)) == [("effect", "boing", pytest.approx(0.35))]
 
 
-def test_a_friend_own_sound_plays_at_gain_0_5(audio):
+def test_a_friend_with_no_recording_plays_its_synthetic_sound_at_gain_0_5(audio):
     voice = ANIMAL_VOICES["cow"]
+    audio._clips["calls", "cow"] = None
     assert play(audio, Cue(kind="voice", name="cow", gain=1.0)) == [
         ("effect", voice, pytest.approx(0.50))]
 

@@ -150,7 +150,7 @@ def test_a_burst_of_presses_leaves_every_voice_as_loud_as_before(channels):
     def press(friend, kinds=("name", "voice")):
         """Play it; the kinds that landed on a channel seen worn or fading."""
         clips = {"name": audio._clip("animals", friend),
-                 "voice": audio._get(ANIMAL_VOICES[friend])}
+                 "voice": audio._clip("calls", friend) or audio._get(ANIMAL_VOICES[friend])}
         before = volumes(channels)
         audio.play_cues([Cue(kind, friend) for kind in kinds], 0.0)
         found = [(kind, loud(channels, clips[kind], friend)) for kind in kinds]

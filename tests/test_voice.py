@@ -152,3 +152,14 @@ def test_an_ending_replaces_a_count_number_that_is_still_sounding():
     assert not policy.request("numbers", now=1.2, duration=0.5)
     assert policy.request("endings", now=1.2, duration=0.5)
     assert not policy.request("numbers", now=1.6, duration=0.5)
+
+
+def test_a_long_take_gives_its_path_without_being_decoded(clips, monkeypatch):
+    packaged, espeak = clips
+    write_clip(packaged / "night" / "lullaby.wav", 50)
+    (packaged / "manifest.toml").write_text('[night.lullaby]\nfile="night/lullaby.wav"\n',
+                                            encoding="utf-8")
+    loader = VoiceLoader(packaged, espeak)
+    monkeypatch.setattr(pygame.mixer, "Sound", lambda *args: pytest.fail("decoded"))
+    assert loader.packaged_path("night", "lullaby") == (packaged / "night" / "lullaby.wav").resolve()
+    assert loader.packaged_path("night", "nobody") is None

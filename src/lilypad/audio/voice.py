@@ -48,6 +48,10 @@ class VoiceLoader:
         key = str(key)
         return key.upper() if group in ("letters", "phrases") else key
 
+    def packaged_path(self, group: str, key: str | int) -> Path | None:
+        """The packaged take's file, not decoded: a long one is streamed from it."""
+        return self._files.get((group, self._normal(group, key)))
+
     def get_packaged(self, group: str, key: str | int) -> pygame.mixer.Sound | None:
         """The packaged take only, with no espeak stand-in.
 

@@ -42,6 +42,17 @@ Run `python tools/art/imgbatch.py work/jobs.json`. A manifest can contain the fo
 
 Output and input paths in jobs resolve from the manifest directory. Absolute paths work too. Existing PNGs are skipped. Set `PAR` for concurrency (default 2). A failed child gives the batch a nonzero exit code. Run dependent edits in a later batch, after their masters exist.
 
+## Sound effects
+
+`sfx.py` buys one sound-effect take through the same ledger and `COLLAGE_SPEND_CAP` as the images. The receipt is written beside it (`cow.mp3.json`), and an existing take is never written over. `--est` (default $0.05) is the reservation. A request refused with a 4xx status costs nothing; after a lost answer, a 408 or a server error the reservation stays in `pending`. The take is settled at what the key's total moved by, or at the estimate if the total has not moved yet.
+
+`hear.py` asks an audio-understanding model what each clip sounds like and whether it would frighten a two-year-old, and prints one line of JSON a clip. It reserves `--est` (default $0.01) for each. The model is not told the file's name.
+
+```powershell
+python tools/art/sfx.py work/sfx/cow-01.mp3 MODEL "one gentle friendly moo"
+python tools/art/hear.py MODEL work/sfx/cow-01.mp3 work/sfx/duck-01.mp3
+```
+
 ## Cut, register and inspect
 
 ```powershell

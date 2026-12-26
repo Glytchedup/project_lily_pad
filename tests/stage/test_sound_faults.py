@@ -7,6 +7,7 @@ import pygame
 import pytest
 
 from lilypad.audio.synth import build_cues
+from lilypad.audio.voice import VoiceLoader
 from lilypad.effects.animals import ANIMAL_VOICES
 from lilypad.stage import Cue
 from lilypad.stage.engine import DEFAULT_NAME_SECONDS
@@ -29,6 +30,18 @@ def cues(tmp_path_factory):
 @pytest.fixture
 def sounds(cues, tmp_path):
     return shutil.copytree(cues, tmp_path / "sounds")
+
+
+@pytest.fixture(autouse=True)
+def no_recordings():
+    """These are about the synthetic cues, which a friend's recorded call plays in place of."""
+    # Its own patcher: the shared one would then outlive ``build``'s teardown, patched mixer and all.
+    with pytest.MonkeyPatch.context() as patch:
+        for method in ("get_packaged", "packaged_path"):
+            real = getattr(VoiceLoader, method)
+            patch.setattr(VoiceLoader, method, lambda self, group, key, _real=real:
+                          None if group == "calls" else _real(self, group, key))
+        yield
 
 
 @pytest.fixture

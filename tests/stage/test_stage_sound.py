@@ -1,13 +1,18 @@
 """What the stage's audio engine does with the cues, and when its music may play."""
 
+import array
 import contextlib
 import dataclasses
 import logging
+import time
+import wave
+from pathlib import Path
 from types import SimpleNamespace
 
 import pygame
 import pytest
 
+from lilypad.effects.animals import ANIMAL_VOICES
 from lilypad.stage import Cue, cast, runtime
 
 from .conftest import DT, REPO, Rig, stage_config
@@ -446,12 +451,12 @@ def test_in_the_loop_a_party_called_off_before_its_track_goes_without_a_word(loo
     """The parent's combo completes on each frame around the party's start and its line."""
     down = 5.0
     script = [*PARTY_KEYS, goodnight_combo(down)]
-    calm = loop(script, 9.0, goodnight_hold=60.0, stage_first=stage_first)
+    calm = loop(script, 14.0, goodnight_hold=60.0, stage_first=stage_first)    # room for a long call
     (began,), (said,) = calm.parties, lines(calm, "party_start")
     moment = began if around == "the start" else said
     came = set()                                     # frames from the moment to the combo's end
     for frames in (-3, -2, -1, 0, 1, 2, 30):
-        went = loop(script, 12.0, goodnight_hold=moment + (frames - 0.5) * DT - down,
+        went = loop(script, 17.0, goodnight_hold=moment + (frames - 0.5) * DT - down,
                     stage_first=stage_first)
         asked, = went.asked
         came.add(round((asked - moment) / DT))
@@ -830,3 +835,311 @@ def test_no_tap_can_land_on_a_voice_and_closing_stops_them_all(build, mixer, mon
     assert reserved[-1] == 4
     audio.close()
     assert {index for _, _, index in mixer.did("stop")} == {0, 1, 2, 3}
+
+
+# ------------------------------------------------- recorded calls and the lullaby
+
+class Kit:
+    """A voice kit and one bundled track of the test's own, in place of the shipped ones."""
+
+    def __init__(self, root):
+        self.root = root
+        self._rows = {"voice": [], "music": []}
+        for kind in self._rows:
+            (root / kind).mkdir(parents=True)
+
+    def add(self, table, seconds=0.3, *, kind="voice", data=None):
+        """``table`` is ``group.key``. ``data`` writes these bytes in place of a recording."""
+        path = self.root / kind / f"{table}.wav"
+        if data is not None:
+            path.write_bytes(data)
+        else:
+            with wave.open(str(path), "wb") as clip:
+                clip.setparams((2, 2, 22050, 0, "NONE", "not compressed"))
+                clip.writeframes(array.array("h", [3000] * (round(seconds * 22050) * 2)).tobytes())
+        self._rows[kind].append(f'[{table}]\nfile = "{path.name}"\n')
+        (self.root / kind / "manifest.toml").write_text("".join(self._rows[kind]), encoding="utf-8")
+        return path
+
+
+@pytest.fixture
+def kit(tmp_path, monkeypatch, _pygame_headless):
+    own = Kit(tmp_path / "kit")
+    monkeypatch.setattr("lilypad.audio.engine.asset_root", lambda **kwargs: own.root)
+    return own
+
+
+class Stream:
+    """``pygame.mixer.music`` as it is, noting what is loaded, played and faded."""
+
+    def __init__(self, monkeypatch):
+        self.loads, self.plays, self.fades = [], [], []
+        for name, notes in (("load", self.loads), ("play", self.plays), ("fadeout", self.fades)):
+            monkeypatch.setattr(pygame.mixer.music, name,
+                                self._noting(getattr(pygame.mixer.music, name), notes))
+
+    @staticmethod
+    def _noting(real, notes):
+        def call(*args, **kwargs):
+            notes.append((args, kwargs))
+            return real(*args, **kwargs)
+        return call
+
+    def loaded(self):
+        return [Path(args[0]) for args, _ in self.loads]
+
+
+@pytest.fixture
+def stream(monkeypatch, _pygame_headless):
+    yield Stream(monkeypatch)
+    if pygame.mixer.get_init():
+        pygame.mixer.music.stop()
+
+
+def until(done, audio=None, at=15.0, limit=5.0):
+    """Real time passes, the engine ticking (its own clock standing at ``at``), until ``done``.
+    How long that took."""
+    began = time.monotonic()
+    while not done():
+        assert time.monotonic() - began < limit
+        time.sleep(0.01)
+        if audio is not None:
+            audio.tick(at)
+    return time.monotonic() - began
+
+
+def silent():
+    return not pygame.mixer.music.get_busy()
+
+
+def timed(call):
+    began = time.monotonic()
+    call()
+    return time.monotonic() - began
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.35])
+def test_a_recorded_call_is_the_friend_own_sound(kit, build, mixer, gain):
+    kit.add("calls.cow", 0.4)
+    audio = build()
+    (_, channel, sound), = ask(mixer, audio, 10.0, Cue("voice", "cow", gain=gain))
+    assert channel in CREATURE and sound is audio._clip("calls", "cow")
+    assert sound.get_volume() == pytest.approx(0.65 * 0.80 * gain, abs=0.01)
+    assert audio.voice_seconds("cow") == pytest.approx(0.4, abs=0.001)
+    assert ask(mixer, audio, 10.1, Cue("hush")) == [("fade", channel, None)]
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.35])
+def test_a_friend_with_no_recording_keeps_its_synthetic_cue(kit, build, mixer, gain):
+    kit.add("calls.cow")
+    audio = build()
+    (_, channel, sound), = ask(mixer, audio, 10.0, Cue("voice", "duck", gain=gain))
+    assert channel in CREATURE and sound is audio._get(ANIMAL_VOICES["duck"])
+    assert sound.get_volume() == pytest.approx(0.65 * 0.50 * gain, abs=0.01)
+    assert audio.voice_seconds("duck") == sound.get_length() > 0.0
+
+
+def test_every_call_is_decoded_before_the_first_press(kit, build, mixer, monkeypatch):
+    for name in cast.FRIENDS:
+        kit.add(f"calls.{name}", 0.1)
+    audio = build()
+
+    def late(*args, **kwargs):
+        pytest.fail("a press waited for a file")
+
+    monkeypatch.setattr(pygame.mixer, "Sound", late)
+    for at, name in enumerate(cast.FRIENDS):
+        assert audio.voice_seconds(name) == pytest.approx(0.1, abs=0.001)
+        (_, _, sound), *_ = [e for e in ask(mixer, audio, 10.0 + at, Cue("voice", name))
+                             if e[0] == "play"]
+        assert sound is audio._clip("calls", name)
+
+
+def test_a_corrupt_call_is_logged_once_and_the_synthetic_cue_plays(kit, build, mixer, caplog):
+    kit.add("calls.cow", data=b"this is no sound")
+    audio = build()
+    for at in (10.0, 20.0):
+        (_, _, sound), = ask(mixer, audio, at, Cue("voice", "cow"))
+        assert sound is audio._get(ANIMAL_VOICES["cow"])
+        assert audio.voice_seconds("cow") == sound.get_length() > 0.0
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(told) == 1 and "cow" in told[0]
+
+
+def test_the_lullaby_is_streamed_once_and_softly(kit, build, stream, monkeypatch):
+    path = kit.add("night.lullaby", 0.3)
+    audio = build()
+
+    def decoded(source, *args, **kwargs):
+        assert "lullaby" not in str(source), "the lullaby was decoded whole"
+        return real(source, *args, **kwargs)
+
+    real = pygame.mixer.Sound
+    monkeypatch.setattr(pygame.mixer, "Sound", decoded)
+    audio.play_cues([Cue("lullaby")], 10.0)
+    assert stream.loaded() == [path.resolve()]
+    assert stream.plays == [((), {"loops": 0, "fade_ms": 2000})]
+    assert pygame.mixer.music.get_volume() == pytest.approx(0.65 * 0.25, abs=0.01)
+    audio.play_cues([Cue("lullaby")], 10.1)              # it is playing: not begun again
+    audio.tick(10.2)
+    until(silent, audio)
+    for i in range(20):
+        audio.tick(11.0 + i)
+    assert len(stream.loads) == 1
+
+
+def test_stop_fades_the_lullaby_out_in_under_a_second(kit, build, stream):
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 10.0)
+    time.sleep(0.1)
+    assert timed(lambda: audio.play_cues([Cue("lullaby", name="stop")], 10.1)) < 0.2
+    assert not silent()                                  # fading, not cut off
+    assert until(silent, audio) < 1.0
+
+
+def test_a_stop_with_no_lullaby_playing_leaves_the_music_alone(kit, build, stream):
+    track = kit.add("tracks.one", 5.0, kind="music")
+    kit.add("night.lullaby")
+    audio = build()
+    pygame.mixer.music.load(str(track))
+    pygame.mixer.music.play()
+    audio.play_cues([Cue("lullaby", name="stop")], 10.0)
+    assert stream.fades == [] and not silent()
+
+
+def test_a_new_lullaby_waits_for_the_fade_without_holding_up_the_loop(kit, build, stream):
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 10.0)
+    time.sleep(0.1)
+    audio.play_cues([Cue("lullaby", name="stop")], 10.1)
+    assert timed(lambda: audio.play_cues([Cue("lullaby")], 10.2)) < 0.2
+    assert timed(lambda: audio.tick(10.3)) < 0.2
+    assert len(stream.loads) == 1
+    until(lambda: len(stream.loads) == 2, audio)
+    assert not silent()
+
+
+def test_a_stop_takes_back_a_lullaby_that_is_still_waiting(kit, build, stream):
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 10.0)
+    time.sleep(0.1)
+    audio.play_cues([Cue("lullaby", name="stop"), Cue("lullaby"), Cue("lullaby", name="stop")], 10.1)
+    until(silent, audio)
+    audio.tick(12.0)
+    assert len(stream.loads) == 1
+
+
+def fanfare(audio, start):
+    """Tick through a party's opening, frame by frame, in no real time."""
+    for i in range(12):
+        audio.tick(start + 0.4 * i)
+
+
+def test_a_lullaby_never_starts_while_a_party_is_on(kit, build, stream):
+    track = kit.add("tracks.one", 0.3, kind="music")
+    lullaby = kit.add("night.lullaby", 20.0)
+    audio = build()
+    meet(audio, 10.0)
+    assert audio.consume_party_started()
+    audio.play_cues([Cue("lullaby")], 10.0)
+    fanfare(audio, 10.0)
+    assert audio.party_active and stream.loaded() == [track.resolve()]
+    until(lambda: not audio.party_active, audio)         # the track ends, not a lullaby's
+    audio.tick(16.0)
+    assert stream.loaded() == [track.resolve(), lullaby.resolve()]
+
+
+def test_the_evening_that_calls_off_a_party_still_gets_its_lullaby(kit, build, stream):
+    kit.add("tracks.one", 0.3, kind="music")
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    stage = Stage(audio)
+    meet(audio, 10.0)
+    assert audio.consume_party_started()
+    stage.now_is(evening=True)
+    audio.play_cues([Cue("lullaby")], 10.1)
+    audio.tick(10.2)
+    assert not audio.party_active and len(stream.loads) == 1
+    time.sleep(0.9)
+    assert not silent()                                  # the party's end did not fade it away
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_party_gets_its_own_track_at_its_own_volume(kit, build, stream, stopped):
+    """After a wake, and also were the stop never to come."""
+    track = kit.add("tracks.one", 5.0, kind="music")
+    lullaby = kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 1.0)
+    time.sleep(0.1)
+    if stopped:
+        audio.play_cues([Cue("lullaby", name="stop")], 1.1)
+    meet(audio, 10.0)
+    assert audio.consume_party_started()
+    assert stream.fades                                  # the lullaby does not play on under it
+    assert timed(lambda: fanfare(audio, 10.0)) < 0.3     # no waiting on the lullaby's fade
+    assert stream.loaded() == [lullaby.resolve(), track.resolve()]
+    assert audio.party_active
+    assert pygame.mixer.music.get_volume() == pytest.approx(0.95, abs=0.01)
+
+
+def test_a_fading_lullaby_does_not_pass_for_a_track_that_will_not_load(kit, build, stream):
+    kit.add("tracks.one", kind="music", data=b"this is no music")
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 1.0)
+    time.sleep(0.1)
+    meet(audio, 10.0)
+    assert audio.consume_party_started()
+    fanfare(audio, 10.0)
+    assert not audio.party_active and audio.party_cut_short
+
+
+def test_a_muted_or_mixerless_stage_has_no_lullaby(kit, build, stream, monkeypatch):
+    kit.add("night.lullaby")
+    muted = build(mute=True)
+    muted.play_cues([Cue("lullaby"), Cue("lullaby", name="stop")], 10.0)
+    muted.tick(11.0)
+    assert stream.loads == [] == stream.fades
+
+    def none(*args, **kwargs):
+        raise pygame.error("no audio device")
+
+    monkeypatch.setattr(pygame.mixer, "init", none)
+    deaf = build()
+    deaf.play_cues([Cue("lullaby"), Cue("lullaby", name="stop")], 10.0)
+    deaf.tick(11.0)
+    deaf.close()
+    assert stream.loads == [] == stream.fades
+
+
+@pytest.mark.parametrize("data", [None, b"this is no music"])
+def test_a_lullaby_that_is_missing_or_corrupt_is_silence_logged_once(kit, build, stream, caplog, data):
+    if data is not None:
+        kit.add("night.lullaby", data=data)
+    audio = build()
+    caplog.set_level(logging.INFO, logger="lilypad.stage.sound")
+    for night in range(3):
+        audio.play_cues([Cue("lullaby")], 10.0 + night)
+        audio.tick(10.5 + night)
+        audio.play_cues([Cue("lullaby", name="stop")], 10.7 + night)
+    assert silent()
+    told = [r for r in caplog.records if "lullaby" in r.getMessage()]
+    assert len(told) == 1
+    assert told[0].levelno == (logging.INFO if data is None else logging.WARNING)
+
+
+def test_closing_stops_the_lullaby(kit, build, stream, monkeypatch):
+    monkeypatch.setattr(pygame.mixer, "quit", lambda: None)      # or later modules lose the mixer
+    kit.add("night.lullaby", 20.0)
+    audio = build()
+    audio.play_cues([Cue("lullaby")], 10.0)
+    assert not silent()
+    audio.play_cues([Cue("lullaby", name="stop"), Cue("lullaby")], 10.1)     # one more waits
+    audio.close()
+    assert silent()
+    audio.tick(11.0)
+    assert len(stream.loads) == 1

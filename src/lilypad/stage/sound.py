@@ -3,6 +3,10 @@
 The reward meter, the party music and the mixer are the classic engine's. What a key press
 sounds like is not: the stage decides that, so ``on_action`` and every spoken reward line of
 the classic app are silent here.
+
+A friend's own sound is its recording in the voice kit (``calls/<friend>``), or without one the
+synthetic cue of ``ANIMAL_VOICES``. The sunset's lullaby (``night/lullaby``) is streamed on
+``pygame.mixer.music``, which the party's track also plays on, so the two never share it.
 """
 
 from __future__ import annotations
@@ -21,7 +25,13 @@ log = logging.getLogger(__name__)
 TAP_GAIN = 0.30
 THUD_GAIN = 0.40
 THUD_NOTE = "note_48"
-VOICE_GAIN = 0.50
+VOICE_GAIN = 0.50           # the synthetic cue of a friend's own sound
+CALL_GAIN = 0.80            # its recording, levelled to a mean of about -19 dB
+#: Under "night night" with no ducking, which would step the music's level: about 12 dB below
+#: the narrator, for a recording levelled like the calls.
+LULLABY_GAIN = 0.25
+LULLABY_FADE_IN_MS = 2000
+LULLABY_FADE_MS = 700       # fading out
 BOING_GAIN = 0.35
 HUSH_MS = 80
 PARTY_LINE_WAIT = 8.0       # the track waits this long for the party line, at most
@@ -110,6 +120,10 @@ class StageAudio(AudioEngine):
         self._speech: _Voice | None = None
         self._calls: _Voice | None = None
         self._clips: dict[tuple[str, str], object] = {}
+        self._lullaby_wanted = False    # asked for, and the music stream not yet free
+        self._lullaby_on = False        # the stream was last given to the lullaby
+        self._lullaby_gain = 1.0
+        self._lullaby_told = False      # that it cannot be played is logged once
         super().__init__(*args, **kwargs)
         if not self._enabled:
             return
@@ -143,6 +157,7 @@ class StageAudio(AudioEngine):
         for name in cast.FRIENDS:
             self._clip("animals", name)
             self._clip("night", name)
+            self._clip("calls", name)
         self._clip("night", "night")
         for n in range(1, 11):
             self._clip("numbers", str(n))
@@ -151,7 +166,7 @@ class StageAudio(AudioEngine):
             self._clip("praise", line)
 
     def _clip(self, group: str, key: str):
-        """A narrator clip, held for good (the loader's own cache is smaller than the cast)."""
+        """A clip of the voice kit, held for good (the loader's own cache is smaller than the cast)."""
         if (group, key) not in self._clips:
             loader = self.voice_loader
             find = loader.get if group in ("numbers", "endings") else loader.get_packaged
@@ -160,6 +175,12 @@ class StageAudio(AudioEngine):
             except Exception as exc:                # noqa: BLE001
                 log.warning("clip %s/%s cannot be read (%s)", group, key, exc)
                 self._clips[group, key] = None
+            else:
+                # The loader says nothing of a file it cannot decode, and a call that is there
+                # and not heard should be in the log.
+                if (group == "calls" and self._enabled and self._clips[group, key] is None
+                        and loader.packaged_path(group, key) is not None):
+                    log.warning("call %s cannot be decoded: its synthetic sound plays instead", key)
         return self._clips[group, key]
 
     def name_seconds(self, name: str) -> float:
@@ -167,8 +188,10 @@ class StageAudio(AudioEngine):
         return self._length(clip, DEFAULT_NAME_SECONDS)
 
     def voice_seconds(self, name: str) -> float:
-        cue = ANIMAL_VOICES.get(name)
-        sound = self._get(cue) if cue is not None else None
+        """The length of whichever plays: the recording, or else the synthetic cue."""
+        sound = self._clip("calls", name)
+        if sound is None and (cue := ANIMAL_VOICES.get(name)) is not None:
+            sound = self._get(cue)
         return self._length(sound, 0.0)
 
     def _length(self, sound, default: float) -> float:
@@ -202,8 +225,18 @@ class StageAudio(AudioEngine):
         elif kind == "boing":
             self._effect("boing", BOING_GAIN * cue.gain)
         elif kind == "voice":
-            if self._calls is not None and (voice := ANIMAL_VOICES.get(cue.name)):
+            if self._calls is None:
+                return
+            if (recorded := self._clip("calls", cue.name)) is not None:
+                self._calls.play(recorded, min(1.0, self.volume * CALL_GAIN * cue.gain * self._duck))
+            elif voice := ANIMAL_VOICES.get(cue.name):
                 self._effect(voice, VOICE_GAIN * cue.gain, self._calls)
+        elif kind == "lullaby":
+            if cue.name == "stop":
+                self._stop_lullaby()
+            else:
+                self._lullaby_gain, self._lullaby_wanted = cue.gain, True
+                self._start_lullaby()
         elif kind == "hush":
             for voice in (self._speech, self._calls):
                 if voice is not None:
@@ -240,12 +273,70 @@ class StageAudio(AudioEngine):
             party_playing=self._party == "playing"))
         self._speech.play(clip, volume)
 
+    # --------------------------------------------------------------- lullaby
+
+    def _start_lullaby(self) -> None:
+        """Play it once, when no party is on and the music stream is free. ``load`` waits on the
+        main thread for a fade-out to finish, so while anything sounds it stays wanted and
+        ``tick`` asks again."""
+        if not self._lullaby_wanted or self._party != "idle":
+            return
+        if self._music_playing():
+            if self._lullaby_on:
+                self._lullaby_wanted = False        # it is the lullaby that is playing
+            return
+        self._lullaby_wanted = False
+        path = self.voice_loader.packaged_path("night", "lullaby")
+        if path is None:
+            self._no_lullaby(logging.INFO, "there is no recording")
+            return
+        try:
+            import pygame
+            pygame.mixer.music.load(str(path))
+            pygame.mixer.music.set_volume(
+                min(1.0, self.volume * LULLABY_GAIN * self._lullaby_gain))
+            pygame.mixer.music.play(loops=0, fade_ms=LULLABY_FADE_IN_MS)
+        except Exception as exc:                    # noqa: BLE001 — the night can be silent
+            self._no_lullaby(logging.WARNING, exc)
+            return
+        self._lullaby_on = True
+
+    def _no_lullaby(self, level: int, why) -> None:
+        if not self._lullaby_told:
+            self._lullaby_told = True
+            log.log(level, "no lullaby: %s", why)
+
+    def _stop_lullaby(self) -> None:
+        """Fade it out. With none playing, the stream is someone else's and is left alone."""
+        self._lullaby_wanted = False
+        if not self._lullaby_on:
+            return
+        self._lullaby_on = False
+        try:
+            import pygame
+            pygame.mixer.music.fadeout(LULLABY_FADE_MS)
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("the lullaby failed to fade (%s)", exc)
+
+    def _party_track(self, now: float) -> None:
+        """The track has the stream to itself: whatever is left on it is stopped, not faded, so
+        that ``load`` does not wait and a track that fails to load leaves nothing that could
+        pass for it."""
+        self._lullaby_on = False
+        try:
+            import pygame
+            pygame.mixer.music.stop()
+        except Exception:                           # noqa: BLE001, S110 — music is optional
+            pass
+        super()._party_track(now)
+
     # ------------------------------------------------------------------ time
 
     def tick(self, now: float) -> None:
         if self._gate() == "open" and self._party_held:
             self._start_party(now)
         super().tick(now)
+        self._start_lullaby()
 
     def _tick_reward(self, now: float) -> None:
         """The track waits for the party line. A party still to get its track is called off
@@ -329,6 +420,7 @@ class StageAudio(AudioEngine):
         gate = self._gate()
         self._party_held = gate == "held"
         if gate == "open":
+            self._stop_lullaby()
             self.party_cut_short = False
             super()._start_party(now)
             self._unheard, self._ticked_at = True, now
@@ -353,5 +445,6 @@ class StageAudio(AudioEngine):
             if self._enabled and voice is not None:
                 voice.stop()
         self._speech = self._calls = None
+        self._lullaby_wanted = self._lullaby_on = False
         self._clips.clear()
         super().close()
