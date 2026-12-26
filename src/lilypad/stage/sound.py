@@ -25,6 +25,7 @@ VOICE_GAIN = 0.50
 BOING_GAIN = 0.35
 HUSH_MS = 80
 PARTY_LINE_WAIT = 8.0       # the track waits this long for the party line, at most
+LATE_FRAME = 0.5            # the most one frame takes off that wait: a stall is not waiting
 
 
 class _Voice:
@@ -49,6 +50,10 @@ class _Voice:
                     self._fading.append(channel)
                 except Exception as exc:            # noqa: BLE001 — sound is never worth a crash
                     log.warning("a voice failed to fade (%s)", exc)
+                    try:
+                        channel.stop()              # a click is better than two voices
+                    except Exception:               # noqa: BLE001
+                        pass
 
     def play(self, sound, volume: float) -> None:
         """At once, over the last 80 ms of whatever this voice was saying."""
@@ -96,6 +101,8 @@ class StageAudio(AudioEngine):
         self.new_days = lambda: 0
         self._new_days_seen = 0
         self._party_held = False
+        self._unheard = False           # a party has begun and not yet been ticked
+        self._ticked_at = 0.0           # when the party's clock was last looked at
         #: The last party ended before its track began, so the stage says no closing line.
         self.party_cut_short = False
         #: Set every frame by ``runtime``: the party is still to be announced.
@@ -108,10 +115,24 @@ class StageAudio(AudioEngine):
             return
         import pygame
         # Two channels for the narrator, two for the friend's own sound; no tap can land on them.
-        pygame.mixer.set_reserved(4)
-        self._speech = _Voice(self._narrator, pygame.mixer.Channel(1))
-        self._calls = _Voice(pygame.mixer.Channel(2), pygame.mixer.Channel(3))
+        try:
+            pygame.mixer.set_reserved(4)
+            speech = _Voice(self._narrator, pygame.mixer.Channel(1))
+            calls = _Voice(pygame.mixer.Channel(2), pygame.mixer.Channel(3))
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("no channels for the voices (%s): no speech, no friends' sounds", exc)
+        else:
+            self._speech, self._calls = speech, calls
         self._preload()
+
+    def _get(self, name: str):
+        """A cue file that cannot be decoded is silence, logged once: the card can corrupt one."""
+        try:
+            return super()._get(name)
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("sound %s cannot be read (%s)", name, exc)
+            self._sounds[name] = None
+            return None
 
     def _preload(self) -> None:
         """Decode everything a key press can ask for now, so that no press waits for a file."""
@@ -134,17 +155,31 @@ class StageAudio(AudioEngine):
         if (group, key) not in self._clips:
             loader = self.voice_loader
             find = loader.get if group in ("numbers", "endings") else loader.get_packaged
-            self._clips[group, key] = find(group, key) if self._enabled else None
+            try:
+                self._clips[group, key] = find(group, key) if self._enabled else None
+            except Exception as exc:                # noqa: BLE001
+                log.warning("clip %s/%s cannot be read (%s)", group, key, exc)
+                self._clips[group, key] = None
         return self._clips[group, key]
 
     def name_seconds(self, name: str) -> float:
         clip = self._clip("animals", name)
-        return clip.get_length() if clip is not None else DEFAULT_NAME_SECONDS
+        return self._length(clip, DEFAULT_NAME_SECONDS)
 
     def voice_seconds(self, name: str) -> float:
         cue = ANIMAL_VOICES.get(name)
         sound = self._get(cue) if cue is not None else None
-        return sound.get_length() if sound is not None else 0.0
+        return self._length(sound, 0.0)
+
+    def _length(self, sound, default: float) -> float:
+        """Asked from inside the stage's update, where a raise would reach the main loop."""
+        if sound is None:
+            return default
+        try:
+            return sound.get_length()
+        except Exception as exc:                    # noqa: BLE001
+            log.warning("a sound does not tell its length (%s)", exc)
+            return default
 
     # ------------------------------------------------------------------ cues
 
@@ -167,11 +202,12 @@ class StageAudio(AudioEngine):
         elif kind == "boing":
             self._effect("boing", BOING_GAIN * cue.gain)
         elif kind == "voice":
-            if voice := ANIMAL_VOICES.get(cue.name):
+            if self._calls is not None and (voice := ANIMAL_VOICES.get(cue.name)):
                 self._effect(voice, VOICE_GAIN * cue.gain, self._calls)
         elif kind == "hush":
-            self._speech.hush()
-            self._calls.hush()
+            for voice in (self._speech, self._calls):
+                if voice is not None:
+                    voice.hush()
         elif kind == "name":
             self._say("animals", cue.name, cue.gain)
         elif kind == "count":
@@ -198,7 +234,7 @@ class StageAudio(AudioEngine):
     def _say(self, group: str, key: str, gain: float) -> None:
         """Straight to the narrator's channels: the stage has already decided who may speak."""
         clip = self._clip(group, key)
-        if clip is None:
+        if clip is None or self._speech is None:
             return
         volume = min(1.0, gain * self.volume * self.narrator.gain(
             party_playing=self._party == "playing"))
@@ -217,6 +253,15 @@ class StageAudio(AudioEngine):
         if self._party == "starting" and self._gate() != "open":
             self._call_off(now)
             return
+        late, self._ticked_at = max(0.0, now - self._ticked_at - LATE_FRAME), now
+        unheard, self._unheard = self._unheard, False
+        if self._party == "starting":
+            if unheard and self._party_pending:
+                # The stage has not heard of it, so it has no line to ask us to wait for yet.
+                # The party's clock starts when it hears, which is right after this tick.
+                self._party_at = now
+                return
+            self._party_at += late          # or one long frame would spend the line's time
         if (self._party == "starting" and self.party_line_pending
                 and now - self._party_at < PARTY_LINE_WAIT):
             return
@@ -254,6 +299,11 @@ class StageAudio(AudioEngine):
     def party_blocked(self) -> bool:
         return self.party_gate() != "open"
 
+    @property
+    def party_opening(self) -> bool:
+        """A party has begun and its track has not."""
+        return self._party == "starting"
+
     def _gate(self) -> str:
         """The gate now. The evening empties the count, and so does a new day: the screen can
         sleep from one day into the next with no evening between them."""
@@ -281,6 +331,7 @@ class StageAudio(AudioEngine):
         if gate == "open":
             self.party_cut_short = False
             super()._start_party(now)
+            self._unheard, self._ticked_at = True, now
 
     def consume_party_started(self) -> bool:
         if self._party_pending and self._gate() != "open":

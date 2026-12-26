@@ -61,10 +61,12 @@ def party_gate(engine) -> str:
 
 def connect(engine: StageEngine, audio: StageAudio) -> None:
     """Let the stage time the friend's own sound from the clip that says its name and ask how a
-    party ended, and the audio ask the stage whether a party may start and which day it is."""
+    party ended and whether it is still in its opening, and the audio ask the stage whether a
+    party may start and which day it is."""
     audio.party_gate = lambda: party_gate(engine)
     audio.new_days = lambda: engine.night.new_days
     engine.party_cut_short = lambda: audio.party_cut_short
+    engine.party_opening = lambda: audio.party_opening
     engine.name_seconds = audio.name_seconds
     engine.voice_seconds = audio.voice_seconds
 

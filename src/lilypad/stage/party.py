@@ -17,6 +17,7 @@ from . import cast
 FIRST_FRIEND = 1.5          # the rotation's first friend, after the start at the soonest
 LINE_SECONDS = 2.4          # the "party_start" clip (2.3 s) and a breath: nothing is said over it
 LINE_WITHIN = 4.0           # of the start: an announcement later than this is not made at all
+LATE_FRAME = 0.5            # the most one frame takes off that: a stall is not waiting
 SWAP_BEATS = 8
 FREE_BEAT = 0.5             # seconds, while there is no beat clock
 BAR_BEATS = 4
@@ -63,6 +64,7 @@ class PartyShow:
         self._new_turn = False                  # ``_due`` is to be counted from this frame
         self._first_at = now + FIRST_FRIEND
         self._line_due, self._line_until = True, float("-inf")
+        self._line_by = now + LINE_WITHIN
         #: Who is dancing. A friend already up, such as the one that earned the party, joins in.
         self._friend = self._engine.friend_up
 
@@ -105,6 +107,7 @@ class PartyShow:
     def update(self, now: float) -> None:
         """Once a frame while ``active``, before the friend is updated."""
         elapsed, self._now = now - self._now, now
+        self._line_by += max(0.0, elapsed - LATE_FRAME)
         self._follow_beat(now)
         self._hold_poses(now)
         if self._new_turn:
@@ -177,7 +180,7 @@ class PartyShow:
         True on the frame the line is dropped because no party may start any more: the audio
         calls this one off within the frame, so nobody new comes on for it."""
         called_off = self._line_due and self._engine.night.party_blocked
-        if called_off or now - self._started > LINE_WITHIN:
+        if called_off or now > self._line_by:
             self._line_due = False
         up = self._friend
         if (not self._line_due or self._engine.counting.active
@@ -193,6 +196,8 @@ class PartyShow:
         up = self._friend
         if self._line_due or (up is not None and up.busy(now)):
             return                              # a new friend would hush what is being said
+        if self._engine.night.party_blocked and self._engine.party_opening():
+            return                              # the audio calls this one off: nobody new
         if not self._engine.may_replace(now):
             return
         if self._due is None:

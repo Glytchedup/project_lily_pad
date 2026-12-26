@@ -60,6 +60,8 @@ class StageEngine:
         self.voice_seconds = lambda name: 0.0
         #: Set by ``runtime.connect``: did the party that is ending end before its track began?
         self.party_cut_short = lambda: False
+        #: Set by ``runtime.connect``: has the party's track still to begin?
+        self.party_opening = lambda: False
 
         self.asleep = False
         self.last_action_time: float | None = None
@@ -267,7 +269,8 @@ class StageEngine:
             self.last_action_time = now
         self.night.update(dt, now)
         self.key_came_down = False
-        if (self._sleep_timeout > 0 and not self.asleep and not self.party
+        # The night page has its own time, which ``Night.update`` keeps.
+        if (self._sleep_timeout > 0 and not self.asleep and not self.party and self.phase != "night"
                 and now - self.last_action_time >= self._sleep_timeout):
             log.info("screen asleep after %.0fs with no keypresses — any key wakes it",
                      now - self.last_action_time)
