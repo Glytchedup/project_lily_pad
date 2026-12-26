@@ -134,6 +134,8 @@ def test_the_show_scene_measures_the_idle_show(monkeypatch):
     monkeypatch.setattr(bench.time, "perf_counter", lambda: clock[0])
     monkeypatch.setattr(bench.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(pygame, "quit", lambda: None)
+    for module, name in ((bench.animal_art, "set_art_mode"), (bench.critter, "set_pip_art")):
+        monkeypatch.setattr(module, name, lambda *a, **kw: None)     # the pond's, for this whole process
     draw, measure = idleshow.IdleShow.draw, bench._measure_stage
 
     def drawn(show, *args):
