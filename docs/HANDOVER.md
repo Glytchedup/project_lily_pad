@@ -36,7 +36,7 @@ What happened on 2026-12-26, with Dave's approval:
 - Dave asked for the install on this card anyway. A forced `fsck`, new copies of the damaged files and a
   reinstall of `git` fixed it. After the relock restart, read from the card: 1727 installed files match
   their wheel `RECORD`, 684 `.pyc` files load, the songs match the PC's, the filesystem is clean, and the
-  toy started first time.
+  toy started first time. Left alone, it then put on its show, went to sleep and changed over to the pond.
 - Left on the card: the damaged originals in `/opt/lilypad/.bad` (kept so their blocks are not reused),
   recovered pieces in `/lost+found`, and about 650 missing documentation and shell-completion files that
   nothing here needs. `~/project_lily_pad` is now a shallow clone.
@@ -95,8 +95,10 @@ p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 5
 - **Codex:** name the model on every launch; gate on
   `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
   `~/.claude/hooks/reap-codex-brokers.ps1`.
-- **Tailscale:** the Pi is signed in as `lilypad`, `100.96.9.54` (key expires 2027-06-24). It was not on this PC on 2026-12-26 (`winget install --id Tailscale.Tailscale -e`, then Dave signs
-  in). He has an account in use on another device.
+- **Tailscale:** the Pi (`lilypad`, `100.96.9.54`) and this PC (`rocky`) are on Dave's tailnet, checked with SSH
+  on 2026-12-26. Both keys expire 2027-06-24. The Pi's card is locked, so a renewed sign-in there would be lost at
+  the next restart: Dave can turn off key expiry for `lilypad` in the Tailscale admin page. Do not run
+  `tailscale login` on the PC while it is signed in: it signs the PC out (`tailscale switch bf35` undid that).
 - **Try the party on the PC:** `python -m lilypad --dev --config work/party.toml` (five animals earn it;
   `work/` is git-ignored).
 - **Pi access:** `lilypad.local` (IPv6 mDNS; Ethernet `end0` is `192.168.0.131/24`), user `pi`, key
