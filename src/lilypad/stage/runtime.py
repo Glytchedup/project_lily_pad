@@ -54,15 +54,17 @@ def build_lighting(backend, cfg) -> StageLighting:
 
 def party_gate(engine) -> str:
     """May a party start now? See ``StageAudio.party_gate``."""
-    if engine.night.party_blocked:
+    if engine.night.evening:
         return "evening"
-    return "dark" if engine.asleep else "open"
+    return "held" if engine.asleep or engine.night.party_blocked else "open"
 
 
 def connect(engine: StageEngine, audio: StageAudio) -> None:
-    """Let the stage time the friend's own sound from the clip that says its name, and the
-    audio ask the stage whether a party may start."""
+    """Let the stage time the friend's own sound from the clip that says its name and ask how a
+    party ended, and the audio ask the stage whether a party may start and which day it is."""
     audio.party_gate = lambda: party_gate(engine)
+    audio.new_days = lambda: engine.night.new_days
+    engine.party_cut_short = lambda: audio.party_cut_short
     engine.name_seconds = audio.name_seconds
     engine.voice_seconds = audio.voice_seconds
 

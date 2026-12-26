@@ -66,6 +66,7 @@ class Night:
         self._combo_since: float | None = None
         self._looked_at = float("-inf")            # when the held keys were last seen
         self._armed = True            # False until the combo's keys have all come up
+        self.new_days = 0             # begun since the app started; the audio compares it
         self._reset()
 
     def _reset(self) -> None:
@@ -96,9 +97,15 @@ class Night:
         return DUSK_HOLD if self.sleepy else self._cfg.hold_seconds
 
     @property
+    def evening(self) -> bool:
+        """Dusk has begun, or is certain to: the parent has asked for goodnight."""
+        return self._asked or self.phase != "day"
+
+    @property
     def party_blocked(self) -> bool:
-        """No party may start: from just before dusk until the new day."""
-        return self._asked or self._notice > 0 or self.phase != "day"
+        """No party may start: from just before dusk until the new day. Before dusk a key can
+        still put it off (``evening`` is False), and then the day goes on."""
+        return self.evening or self._notice > 0
 
     @property
     def tap_gain(self) -> float:
@@ -260,6 +267,7 @@ class Night:
         self._engine.companions.clear()
         self._engine.companions.asleep = False
         self._reset()
+        self.new_days += 1
         self._dawn = (now, light)
 
     # --------------------------------------------------------------- picture

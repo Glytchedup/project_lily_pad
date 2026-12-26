@@ -97,5 +97,5 @@ def test_a_bad_stage_value_only_warns_where_the_stage_does_not_run(tmp_path, cap
 
 @pytest.mark.parametrize("combo", ['["enter", "ENTER"]', '["ENTER", " ENTER "]', '["ENTER"]', "[]"])
 def test_the_goodnight_combo_needs_two_different_keys(tmp_path, combo):
-    with pytest.raises(ValueError, match="at least 2 keys"):
+    with pytest.raises(ValueError, match="needs 2 different keys: one is too easy to mash"):
         loaded(tmp_path, f'[experience]\nmode = "stage"\n[stage]\ngoodnight_combo = {combo}\n')

@@ -32,6 +32,9 @@ class _Voice:
 
     ``play()`` on a channel cuts whatever is on it, which clicks. The mixer is asked what is
     sounding, not a clock: after a long frame only the mixer knows.
+
+    A clip that ends, or is replaced, inside a fade leaves its channel's volume lowered for good,
+    so ``play`` puts it back. Between clips a channel may read low; nothing sounds on it then.
     """
 
     def __init__(self, *channels) -> None:
@@ -54,7 +57,9 @@ class _Voice:
         channel = (idle or self._fading or self._channels)[0]
         try:
             sound.set_volume(volume)
+            channel.set_volume(1.0)
             channel.play(sound)
+            channel.set_volume(1.0)                 # a fade that ran until ``play`` lowered it again
         except Exception as exc:                    # noqa: BLE001
             log.warning("a voice failed to play (%s)", exc)
             return
@@ -83,10 +88,16 @@ class _Voice:
 class StageAudio(AudioEngine):
     def __init__(self, *args, **kwargs) -> None:
         #: Set by ``runtime.connect``, asked whenever it matters: may a party start now?
-        #: "open"; "dark" (a black screen by day: it is held); "evening" (it is dropped, and
-        #: nothing counts towards the next).
+        #: "open"; "held" (a black screen by day, or dusk may be about to begin: a party that
+        #: falls due waits, and friends count); "evening" (it is dropped, and nothing counts
+        #: towards the next).
         self.party_gate = lambda: "open"
+        #: Set by ``runtime.connect``: how many new days have begun. Each starts from nothing.
+        self.new_days = lambda: 0
+        self._new_days_seen = 0
         self._party_held = False
+        #: The last party ended before its track began, so the stage says no closing line.
+        self.party_cut_short = False
         #: Set every frame by ``runtime``: the party is still to be announced.
         self.party_line_pending = False
         self._speech: _Voice | None = None
@@ -209,7 +220,10 @@ class StageAudio(AudioEngine):
         if (self._party == "starting" and self.party_line_pending
                 and now - self._party_at < PARTY_LINE_WAIT):
             return
+        was_starting = self._party == "starting"
         super()._tick_reward(now)
+        if was_starting and self._party == "idle":          # there was no track to play
+            self.party_cut_short = True
 
     # ------------------------------------------- what the classic loop asks for
 
@@ -241,10 +255,14 @@ class StageAudio(AudioEngine):
         return self.party_gate() != "open"
 
     def _gate(self) -> str:
-        """The gate now. The evening empties the count, so a new day starts from nothing."""
-        if (gate := self.party_gate()) == "evening":
+        """The gate now. The evening empties the count, and so does a new day: the screen can
+        sleep from one day into the next with no evening between them."""
+        gate, days = self.party_gate(), self.new_days()
+        if gate == "evening" or days != self._new_days_seen:
+            self._new_days_seen = days
             self._active_seconds = 0.0
             self._press_count = 0
+            self._last_activity = None      # or the time away could count as play
             self._animals_met.clear()
             self._party_held = False
         return gate
@@ -259,8 +277,9 @@ class StageAudio(AudioEngine):
 
     def _start_party(self, now: float) -> None:
         gate = self._gate()
-        self._party_held = gate == "dark"
+        self._party_held = gate == "held"
         if gate == "open":
+            self.party_cut_short = False
             super()._start_party(now)
 
     def consume_party_started(self) -> bool:
@@ -272,10 +291,11 @@ class StageAudio(AudioEngine):
         """The gate closed between a party's start and its track."""
         if not self._party_pending:
             self._end_party(now)
+            self.party_cut_short = True
             return
-        # The stage has not heard of it yet: there was no party. In the dark it is still owed.
+        # The stage has not heard of it yet: there was no party. Unless it is evening, it is owed.
         self._party, self._party_pending = "idle", False
-        self._party_held = self.party_gate() == "dark"
+        self._party_held = self.party_gate() == "held"
 
     def close(self) -> None:
         for voice in (self._speech, self._calls):

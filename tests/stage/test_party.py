@@ -139,13 +139,17 @@ def test_a_friend_on_its_turn_is_still_there_and_sways_within_a_hundredth_of_the
     room.meet("C")
     room.start()
     room.run(1.6)
-    middle, seen = room.engine.layout.centre_x, []
+    seen, home = [], []
     for _ in range(round(30.0 / FRAME)):    # far past the usual hold
         room.run(FRAME)
         assert room.engine.friend == "cow"
-        seen.append(dict(room.engine.subjects())["cow"].centerx - middle)
+        sway = room.engine.friend_up.sway
+        seen.append(sway)
+        home.append(dict(room.engine.subjects())["cow"].centerx - sway)
     reach = 0.01 * SIZE[1]
-    assert -reach - 1 <= min(seen) < -reach / 2 < reach / 2 < max(seen) <= reach + 1
+    assert -reach - 1e-6 <= min(seen) < -reach / 2 < reach / 2 < max(seen) <= reach + 1e-6
+    # The picture is drawn that far from where it stands, to the whole pixel.
+    assert max(home) - min(home) <= 1.0 + 1e-6
     assert max(abs(b - a) for a, b in pairwise(seen)) <= 2
 
 
@@ -544,6 +548,64 @@ def test_the_end_comes_once_and_nothing_is_said_after_it(room):
     room.heard.clear()
     room.run(5.0)
     assert room.heard == []
+
+
+def test_a_party_cut_short_before_its_track_only_goes_quiet(room, monkeypatch):
+    room.meet("CD")
+    room.start()
+    line_at = _until_the_line(room)
+    room.run(0.5)
+    assert room.now - line_at < LINE_CLIP
+    monkeypatch.setattr(room.engine, "party_cut_short", lambda: True)
+    room.engine.end_party(room.now)
+    assert [c.kind for c in room.engine.drain_cues()] == ["hush"]
+    room.heard.clear()
+    room.run(5.0)
+    assert room.heard == []
+
+
+def test_the_line_is_not_said_once_the_parent_has_asked_for_goodnight(room, monkeypatch):
+    room.meet("DB")
+    room.press("C")
+    room.start()
+    room.run(0.5)
+    monkeypatch.setattr(room.engine.night, "_asked", True)
+    room.run(6.0)
+    assert not room.said("say") and not room.engine.party_line_pending
+
+
+def test_nobody_new_comes_on_the_frame_the_line_is_dropped_for_goodnight(room, monkeypatch):
+    """With ``music.party_show`` off the stage updates before the audio calls the party off, so
+    a friend brought on that frame would pop up only to sink with the rest."""
+    room.meet("DB")
+    night = room.engine.night
+
+    def party(ask_on: int | None) -> int:
+        """The frame the line was said on, or the one goodnight was asked on (``ask_on``)."""
+        room.heard.clear()
+        room.press("C")
+        room.start()
+        for frame in range(round(8.0 / FRAME)):
+            if frame == ask_on:
+                monkeypatch.setattr(night, "_asked", True)
+            before = [name for name, _ in room.engine.subjects()]
+            room.run(FRAME)
+            if frame == ask_on or room.said("say", "praise/party_start"):
+                break
+        else:
+            pytest.fail("the line was never said")
+        after = [name for name, _ in room.engine.subjects()]
+        said = room.said("say", "praise/party_start")
+        monkeypatch.setattr(night, "_asked", False)
+        room.engine.end_party(room.now)
+        room.run(9.0)
+        if ask_on is not None:
+            assert not said and after == before, f"asked on frame {ask_on}: {before} -> {after}"
+        return frame
+
+    said_on = party(None)                   # the frame the friend has said everything
+    for early in range(3):
+        party(said_on - early)
 
 
 def test_a_second_party_starts_afresh(room):

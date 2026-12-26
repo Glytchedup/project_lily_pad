@@ -77,7 +77,8 @@ class PartyShow:
         self._engine.companions.pip_pose("idle", now)
         self._engine.companions.lily_pose("tummy", now)
         self._engine.clear_page(now)            # first: it hushes whatever is being said
-        self._engine.say("praise/party_end", now)
+        if not self._engine.party_cut_short():
+            self._engine.say("praise/party_end", now)
 
     def act(self, name: str, key: str, now: float) -> bool:
         """A friend's key during the party. False: treat it as at any other time."""
@@ -110,8 +111,8 @@ class PartyShow:
             self._due, self._new_turn = self._position + SWAP_BEATS, False
         if self._friend is not None and self._friend.leaving:
             self._friend = None
-        self._say_line(now)
-        if not self._engine.counting.active:
+        called_off = self._say_line(now)
+        if not self._engine.counting.active and not called_off:
             self._rotate(now)
         if self._friend is not None:
             self._friend.keep(now)
@@ -170,18 +171,23 @@ class PartyShow:
 
     # -------------------------------------------------------------- whose turn
 
-    def _say_line(self, now: float) -> None:
-        """Announce the party, once whoever is up has said everything, or not at all."""
-        if now - self._started > LINE_WITHIN:
+    def _say_line(self, now: float) -> bool:
+        """Announce the party, once whoever is up has said everything, or not at all.
+
+        True on the frame the line is dropped because no party may start any more: the audio
+        calls this one off within the frame, so nobody new comes on for it."""
+        called_off = self._line_due and self._engine.night.party_blocked
+        if called_off or now - self._started > LINE_WITHIN:
             self._line_due = False
         up = self._friend
         if (not self._line_due or self._engine.counting.active
                 or (up is not None and (up.busy(now) or up.ducked))):
-            return
+            return called_off
         self._line_due, self._line_until = False, now + LINE_SECONDS
         self._engine.say("praise/party_start", now)
         if (up := self._engine.friend_up) is not None:      # on her way down she can come back
             up.speaking_until(self._line_until)
+        return False
 
     def _rotate(self, now: float) -> None:
         up = self._friend

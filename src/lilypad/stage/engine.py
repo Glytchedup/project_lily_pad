@@ -58,6 +58,8 @@ class StageEngine:
         #: the friend's own sound lasts.
         self.name_seconds = lambda name: DEFAULT_NAME_SECONDS
         self.voice_seconds = lambda name: 0.0
+        #: Set by ``runtime.connect``: did the party that is ending end before its track began?
+        self.party_cut_short = lambda: False
 
         self.asleep = False
         self.last_action_time: float | None = None

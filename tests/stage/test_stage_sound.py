@@ -49,15 +49,21 @@ class Stage:
     """What ``runtime`` reads of the engine."""
 
     def __init__(self, audio):
-        self.night = SimpleNamespace(party_blocked=False)
+        self.night = SimpleNamespace(evening=False, party_blocked=False, new_days=0)
         self.asleep = self.party_line_pending = False
         runtime.connect(self, audio)
 
     def parent_keys(self, held, now):
         pass
 
-    def now_is(self, *, asleep=False, evening=False):
-        self.asleep, self.night.party_blocked = asleep, evening
+    def now_is(self, *, asleep=False, evening=False, notice=False):
+        """``notice``: dusk may be about to begin, but a key can still put it off."""
+        self.asleep, self.night.evening = asleep, evening
+        self.night.party_blocked = evening or notice
+
+    def new_day(self):
+        self.night.new_days += 1
+        self.now_is()
 
 
 def frame(stage, audio, now):
@@ -189,17 +195,117 @@ def test_a_party_is_not_announced_once_the_gate_has_closed(build, asleep, evenin
     assert frame(stage, audio, 30.0) == asleep       # held in the dark, dropped at bedtime
 
 
+def test_a_party_that_falls_due_just_before_dusk_waits_to_see_whether_it_comes(build):
+    for dusk_came in (False, True):
+        audio = build()
+        stage = Stage(audio)
+        for name in NAMES[:-1]:
+            audio.note_animal(name, 10.0)
+        stage.now_is(notice=True)
+        assert not frame(stage, audio, 11.0)
+        audio.note_animal(NAMES[-1], 11.1)               # counted, and the last one needed
+        assert not frame(stage, audio, 11.1) and not audio.party_active
+        stage.now_is(evening=dusk_came)
+        assert frame(stage, audio, 11.2) != dusk_came
+        stage.now_is()
+        assert not any(frame(stage, audio, 200.0 + i) for i in range(30))
+
+
+def test_presses_just_before_dusk_still_count(build):
+    audio = build(reward_rule="play", reward_presses=3)
+    stage = Stage(audio)
+    audio.notify_activity(10.0)
+    stage.now_is(notice=True)
+    audio.notify_activity(11.0)
+    assert not frame(stage, audio, 11.0)
+    stage.now_is()
+    audio.notify_activity(12.0)
+    assert frame(stage, audio, 12.0)
+
+
+def test_a_new_day_with_no_evening_before_it_starts_from_nothing(build):
+    audio = build()
+    stage = Stage(audio)
+    for name in NAMES[:-1]:
+        audio.note_animal(name, 10.0)
+    stage.now_is(asleep=True)
+    frame(stage, audio, 400.0)
+    stage.new_day()
+    audio.note_animal(NAMES[-1], 2000.0)                 # the key that began the day counts
+    assert not frame(stage, audio, 2000.0)
+    for name in NAMES[:-2]:
+        audio.note_animal(name, 2001.0)
+        assert not frame(stage, audio, 2001.0)
+    audio.note_animal(NAMES[-2], 2002.0)
+    assert frame(stage, audio, 2002.0)
+
+
+def test_a_new_day_drops_the_party_held_from_the_day_before(build):
+    audio = build()
+    stage = Stage(audio)
+    earned_in_the_gap(audio, stage)
+    stage.now_is(asleep=True)
+    assert not frame(stage, audio, 150.0)
+    stage.new_day()
+    audio.notify_activity(2000.0)
+    assert not any(frame(stage, audio, 2000.0 + i) for i in range(30))
+
+
+@pytest.mark.parametrize("rule", [dict(reward_presses=3, reward_seconds=600.0),
+                                  dict(reward_presses=100, reward_seconds=2.0)])
+def test_a_new_day_forgets_presses_and_the_time_they_took(build, rule):
+    audio = build(reward_rule="play", reward_window=8.0, **rule)
+    stage = Stage(audio)
+    for at in (10.0, 11.9):
+        audio.notify_activity(at)
+    stage.new_day()
+    began = []
+    for at in (13.0, 14.0, 15.0):
+        audio.notify_activity(at)
+        began.append(frame(stage, audio, at))
+    assert began == [False, False, True]
+
+
 # the same through the loop itself, with the real stage
 
 @pytest.fixture
-def room(_pygame_headless):
-    """``room(script, seconds, **settings)``: when each party began, and when its music did."""
-    def play(script, seconds, *, reward=None, **settings):
+def loop(_pygame_headless):
+    """``loop(script, seconds, **settings)``: when each party began and when its music did, every
+    cue, when goodnight was asked for and when dusk began. ``stage_first`` is the loop with
+    ``music.party_show`` off: the stage is updated before the audio is asked for a party."""
+    def play(script, seconds, *, reward=None, stage_first=False, **settings):
         cfg = config(**settings)
         cfg = dataclasses.replace(cfg, music=dataclasses.replace(cfg.music, **(reward or {})))
         with contextlib.chdir(REPO), Room(cfg, seed=1) as own:
-            parties, tracks = [], []
+            parties, tracks, cues, asked, dusk = [], [], [], [], []
             start, music = own.engine.start_party, own.music.play
+            heard, update, tick = own.rules.heard, own.engine.update, own.audio.tick
+            begin_dusk, parent_keys = own.engine.night._begin_dusk, own.engine.parent_keys
+
+            def hear(new):
+                cues.extend((own.now - 100.0, cue) for cue in new)
+                heard(new)
+
+            def falls(now):
+                dusk.append(now - 100.0)
+                begin_dusk(now)
+
+            def keys(held, now):
+                parent_keys(held, now)
+                if own.engine.night.party_blocked and not asked and own.engine.phase == "day":
+                    asked.append(now - 100.0)
+
+            own.rules.heard, own.engine.night._begin_dusk = hear, falls
+            own.engine.parent_keys = keys
+            if stage_first:
+                last = [own.now]
+
+                def update_then_tick(now):
+                    update(now - last[0], now)
+                    last[0] = now
+                    tick(now)
+
+                own.audio.tick, own.engine.update = update_then_tick, lambda dt, now: None
 
             def opened(times, call):
                 def wrapped(*args, **kwargs):
@@ -211,10 +317,19 @@ def room(_pygame_headless):
             own.engine.start_party = opened(parties, start)
             own.music.play = opened(tracks, music)
             own.play(script, seconds)
-        return parties, tracks
+        return SimpleNamespace(parties=parties, tracks=tracks, cues=cues, asked=asked, dusk=dusk)
 
     yield play
     pygame.mixer.init()                              # the room closes its mixer behind it
+
+
+@pytest.fixture
+def room(loop):
+    """``room(script, seconds, **settings)``: when each party began, and when its music did."""
+    def play(script, seconds, **settings):
+        went = loop(script, seconds, **settings)
+        return went.parties, went.tracks
+    return play
 
 
 def test_in_the_loop_a_party_due_in_the_dark_starts_on_the_waking_key(room):
@@ -252,6 +367,80 @@ def test_in_the_loop_goodnight_asked_for_before_the_track_ends_the_party(room):
     assert len(parties) == 1 and tracks == []
 
 
+@pytest.mark.parametrize("stage_first", [False, True])
+def test_in_the_loop_a_day_long_sleep_forgets_the_friends_met_before_it(room, stage_first):
+    script = [*(poke(key, 1.0 + 0.7 * i) for i, key in enumerate("ABCDEFG")),
+              *(poke(key, 100.0 + 0.7 * i) for i, key in enumerate("HABCDEFG"))]
+    parties, _ = room(script, 107.0, sleep=30.0, rest_minutes=0.5, stage_first=stage_first)
+    assert parties == [pytest.approx(100.0 + 0.7 * 7, abs=0.2)]
+
+
+@pytest.mark.parametrize("stage_first", [False, True])
+def test_in_the_loop_a_day_long_sleep_forgets_the_party_that_was_held(room, stage_first):
+    script = [poke(key, start + 0.7 * i) for start in (1.0, 70.0) for i, key in enumerate("ABCDEFGH")]
+    parties, _ = room([*script, poke("C", 260.0)], 265.0, gap=120.0, sleep=60.0, rest_minutes=0.5,
+                      stage_first=stage_first)
+    assert len(parties) == 1
+
+
+@pytest.mark.parametrize("stage_first", [False, True])
+def test_in_the_loop_a_friend_in_the_last_frames_before_dusk_still_counts(loop, stage_first):
+    seven = [poke(key, 1.0 + 0.7 * i) for i, key in enumerate("ABCDEFG")]
+    settings = dict(wind_down_minutes=0.1, stage_first=stage_first)
+    dusk, = loop(seven, 25.0, **settings).dusk
+    for frames in range(-1, 5):                      # before the frame dusk would begin on
+        at = dusk - frames * DT
+        went = loop([*seven, poke("H", at - DT / 2)], at + 0.5, **settings)
+        if frames < 0:
+            assert went.parties == [] and went.dusk == [dusk]
+        else:
+            assert went.parties == [pytest.approx(at, abs=3.5 * DT)], frames
+            assert went.dusk == [], frames
+
+
+PARTY_KEYS = [poke(key, 1.0 + 0.7 * i) for i, key in enumerate("ABCDEFGH")]      # the last at 5.9 s
+
+
+def goodnight_combo(at):
+    return [(at, "down", key) for key in ("LEFTSHIFT", "RIGHTSHIFT", "ENTER")]
+
+
+def lines(went, name):
+    return [at for at, cue in went.cues if cue.kind == "say" and cue.name == f"praise/{name}"]
+
+
+@pytest.mark.parametrize("stage_first", [False, True])
+@pytest.mark.parametrize("around", ["the start", "the line"])
+def test_in_the_loop_a_party_called_off_before_its_track_goes_without_a_word(loop, stage_first, around):
+    """The parent's combo completes on each frame around the party's start and its line."""
+    down = 5.0
+    script = [*PARTY_KEYS, goodnight_combo(down)]
+    calm = loop(script, 9.0, goodnight_hold=60.0, stage_first=stage_first)
+    (began,), (said,) = calm.parties, lines(calm, "party_start")
+    moment = began if around == "the start" else said
+    came = set()                                     # frames from the moment to the combo's end
+    for frames in (-3, -2, -1, 0, 1, 2, 30):
+        went = loop(script, 12.0, goodnight_hold=moment + (frames - 0.5) * DT - down,
+                    stage_first=stage_first)
+        asked, = went.asked
+        came.add(round((asked - moment) / DT))
+        assert went.tracks == [] and went.dusk, frames
+        assert lines(went, "party_end") == [], frames
+        assert lines(went, "party_start") == ([said] if said < asked else []), frames
+        if said < asked:
+            assert [(at, cue.kind) for at, cue in went.cues if at > said][0] == (asked, "hush"), frames
+    assert came >= {-1, 0, 1, 2}
+
+
+@pytest.mark.parametrize("stage_first", [False, True])
+def test_in_the_loop_a_party_whose_track_has_played_keeps_its_last_line(loop, stage_first):
+    """Whether or not the parent asked for goodnight in the middle of it."""
+    for combo in ([], goodnight_combo(12.0)):
+        went = loop([*PARTY_KEYS, combo], 80.0, stage_first=stage_first)
+        assert len(went.tracks) == 1
+        assert len(lines(went, "party_start")) == len(lines(went, "party_end")) == 1
+
+
 def track_starts(audio, monkeypatch):
     """When the track was started, from here on."""
     started = []
@@ -282,6 +471,18 @@ def test_the_track_waits_for_the_party_line(build, monkeypatch, line_until, star
     started = track_starts(audio, monkeypatch)
     party(audio, 10.0, line_until)
     assert started == [pytest.approx(100.0 + starts_at, abs=0.11)]
+
+
+@pytest.mark.parametrize("track", [True, False])
+def test_a_party_with_no_track_to_play_was_cut_short(build, monkeypatch, track):
+    audio = build()
+    monkeypatch.setattr(audio, "_party_track", lambda now: None)
+    monkeypatch.setattr(audio, "_music_playing", lambda: track)
+    party(audio, 4.0, 0.0)
+    assert audio.party_active == track and audio.party_cut_short != track
+    monkeypatch.setattr(audio, "_music_playing", lambda: False)
+    audio.tick(105.0)
+    assert not audio.party_active and audio.party_cut_short != track
 
 
 @pytest.mark.parametrize("tunes", ["idle", "always", "active"])
@@ -320,6 +521,9 @@ class Channel:
     def _log(self, what, sound=None):
         self.mixer.log.append((self.mixer.now, what, self.index, sound))
 
+    def set_volume(self, volume):
+        self.mixer.volumes.append(("volume", self.index, volume))
+
     def get_busy(self):
         end = self.until if self.faded_until is None else min(self.until, self.faded_until)
         return self.mixer.now < end - 1e-9
@@ -331,6 +535,7 @@ class Channel:
             self._log("cut")
         self.until, self.faded_until = self.mixer.now + sound.get_length(), None
         self._log("play", sound)
+        self.mixer.volumes.append(("play", self.index, None))
 
     def fadeout(self, ms):
         if self.index in self.mixer.broken:
@@ -345,10 +550,12 @@ class Channel:
 
 
 class Mixer:
-    """Every channel there is, and one list of what happened: (time, what, channel, sound)."""
+    """Every channel there is, and one list of what happened: (time, what, channel, sound).
+    ``volumes`` has the volume settings and the plays, in order: (what, channel, volume)."""
 
     def __init__(self):
         self.now, self.log, self.broken, self.channels = 0.0, [], set(), {}
+        self.volumes = []
 
     def channel(self, index):
         return self.channels.setdefault(index, Channel(self, index))
@@ -440,6 +647,17 @@ def test_two_hushes_in_one_fade_give_up_the_channel_that_began_to_fade_first(bui
     assert [entry[:2] for entry in told] == [("fade", 1 - was), ("cut", was), ("play", was)]
     told = ask(mixer, audio, 10.13, Cue("hush"), Cue("name", "bear"))      # and at the same time
     assert [entry[:2] for entry in told] == [("fade", was), ("cut", 1 - was), ("play", 1 - was)]
+
+
+def test_every_clip_plays_on_a_channel_at_full_volume(build, mixer):
+    """A fade lowers it, and may do so until ``play`` ends the fade: so before, and again after."""
+    audio = build()
+    for i, friend in enumerate(("cow", "duck", "pig", "cow")):
+        ask(mixer, audio, 10.0 + i * 0.03, Cue("hush"), Cue("name", friend), Cue("voice", friend))
+    plays = [index for what, index, _ in mixer.volumes if what == "play"]
+    assert len(plays) == 8
+    assert mixer.volumes == [told for index in plays for told in (
+        ("volume", index, 1.0), ("play", index, None), ("volume", index, 1.0))]
 
 
 def test_a_channel_whose_fade_is_over_is_free_again(build, mixer):

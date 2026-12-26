@@ -182,7 +182,7 @@ def _load_stage(data: dict) -> StageConfig:
     if not all(combo):
         raise ValueError(f"stage.goodnight_combo has an empty key name: {combo!r}")
     if len(set(combo)) < 2:
-        raise ValueError("stage.goodnight_combo needs at least 2 keys: one is too easy to mash")
+        raise ValueError("stage.goodnight_combo needs 2 different keys: one is too easy to mash")
     return StageConfig(
         light=_choice(data, "stage.light", StageConfig.light, "day", "moon"),
         hold_seconds=hold, word=_flag(data, "stage.word", StageConfig.word),
