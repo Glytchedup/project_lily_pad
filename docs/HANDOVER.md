@@ -7,7 +7,7 @@ _Written 2026-12-26, at the end of the session that finished draft PR #8._
 A first-principles redesign of the toddler keyboard toy for a 20-month-old, on the exploratory branch
 `explore/toddler-first-redesign` (draft PR https://github.com/Glytchedup/project_lily_pad/pull/8 into
 `main`). It is built: the stage, the idle show, the nap any key ends, taking turns with the pond, and a
-recorded call for each of the 30 friends with one lullaby.
+recorded call for each of the 30 friends with one lullaby, and a dance line for the party (D53).
 
 ## State
 
@@ -15,7 +15,7 @@ recorded call for each of the 30 friends with one lullaby.
 - **Not checked:** nothing has run on the Pi, and nobody has judged the calls, the lullaby or the mix by
   ear. `VERIFY.md` section 7d is the list for the device.
 - **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
-  (sections 1 to 15), SPEC-16 wins. Reasons are `PLAN.md` D45 to D52.
+  (sections 1 to 15), SPEC-16 wins. Reasons are `PLAN.md` D45 to D53.
 - **Money:** $3.57 of the $15 is spent (`work/spend-toddler.json`, git-ignored). The OpenRouter account
   has about $0.6 left, and at that level it refuses parallel requests: send one at a time.
 
@@ -28,6 +28,8 @@ An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic un
 
 ## Parked / accepted
 
+- **Dave's own songs have no beat maps**, so the party dances at a steady 120 beats a minute to them.
+  `python tools/art/beatmap.py music` writes the maps into his git-ignored folder: his call.
 - **The parent's goodnight gesture still locks** (both Shifts + Enter, 2 s) for `rest_minutes`. Only a
   nap is ended by any key.
 - **During a change-over nobody reads the keyboard.** An exit hold begun in it counts from its end; one

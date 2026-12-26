@@ -1,5 +1,10 @@
-"""The dance party: who comes on when, what is heard, and Pip, Lily and the daisies on the beat."""
+"""The dance party: who comes on when, what is heard, and Pip, Lily and the daisies on the beat.
 
+``test_danceline.py`` has the dance line. Here most tests are of the party without one; those
+marked ``WITH_AND_WITHOUT`` hold for both.
+"""
+
+import functools
 import random
 from dataclasses import replace
 from itertools import pairwise
@@ -18,11 +23,25 @@ SIZE = (640, 360)
 NAME_SECONDS, VOICE_SECONDS = 0.9, 1.2
 
 
-@pytest.fixture(scope="module")
-def built():
+WITH_AND_WITHOUT = pytest.mark.parametrize("dancers", [0, 5], indirect=True)
+
+
+@functools.cache
+def _built(dancers):
     cfg = load_config(Path("config.toml"))
-    cfg = replace(cfg, stage=replace(cfg.stage, wind_down_minutes=0.0))     # never dusk
+    cfg = replace(cfg, stage=replace(cfg.stage, wind_down_minutes=0.0,      # never dusk
+                                     party_dancers=dancers))
     return runtime.build_engine(SIZE, cfg, root=Path("src/lilypad/assets"))
+
+
+@pytest.fixture
+def dancers(request):
+    return getattr(request, "param", 0)
+
+
+@pytest.fixture
+def built(dancers):
+    return _built(dancers)
 
 
 class Room:
@@ -104,6 +123,7 @@ def test_friends_take_turns_oldest_first_every_four_seconds_and_round_again(room
     assert [b - a for a, b in pairwise(times)] == pytest.approx([4.0] * 3, abs=2 * FRAME)
 
 
+@WITH_AND_WITHOUT
 def test_the_party_line_is_said_once_and_the_rotation_says_nothing(room):
     room.meet("CD")
     start = room.start()
@@ -182,6 +202,7 @@ def test_the_key_of_the_friend_on_stage_is_the_usual_repeat(room):
     assert turns[0][0] >= room.said("name", "cow")[0] + 2.0
 
 
+@WITH_AND_WITHOUT
 def test_two_pokes_close_together_do_not_cut_the_first_name(room):
     room.meet("CD")
     room.start()
@@ -207,6 +228,7 @@ def test_the_rotation_waits_while_ducklings_are_up(room):
     assert [name for _, name in room.turns(0.5)] == ["duck"]
 
 
+@WITH_AND_WITHOUT
 def test_with_nobody_met_pip_and_lily_dance_alone(room):
     room.start()
     room.run(8.0)
@@ -215,6 +237,7 @@ def test_with_nobody_met_pip_and_lily_dance_alone(room):
     assert room.said("say") and not room.said("name")
 
 
+@WITH_AND_WITHOUT
 def test_lily_alternates_by_the_bar_pip_hops_by_the_beat_and_daisies_open(room, monkeypatch):
     companions, daisies = room.engine.companions, room.engine.daisies
     poses, hops, opened = [], [], []
@@ -259,6 +282,7 @@ def test_beats_come_from_the_track_once_its_clock_is_known(room, monkeypatch):
     assert start < switched
 
 
+@WITH_AND_WITHOUT
 def test_a_clock_stepping_back_over_a_bar_line_counts_it_once(room, monkeypatch):
     changes, hops = [], []
     lily = room.engine.companions.lily_pose
@@ -308,6 +332,7 @@ def test_the_same_seed_gives_the_same_party(room):
     assert party() == party()
 
 
+@WITH_AND_WITHOUT
 def test_a_party_draws_without_trouble(room):
     import pygame
 
@@ -333,6 +358,7 @@ def assert_nothing_is_said_over_the_line(room) -> float:
     return line_at
 
 
+@WITH_AND_WITHOUT
 def test_a_nod_before_the_line_does_not_let_the_next_turn_cut_it(room):
     room.meet("DB")
     room.press("C")
@@ -343,6 +369,7 @@ def test_a_nod_before_the_line_does_not_let_the_next_turn_cut_it(room):
     assert_nothing_is_said_over_the_line(room)
 
 
+@WITH_AND_WITHOUT
 def test_another_letter_before_the_line_does_not_let_the_next_turn_cut_it(room):
     room.meet("DB")
     room.engine.voice_seconds = lambda name: 1.5
@@ -357,6 +384,7 @@ def test_another_letter_before_the_line_does_not_let_the_next_turn_cut_it(room):
     assert line_at - pressed == pytest.approx(0.1 + NAME_SECONDS, abs=3 * FRAME)
 
 
+@WITH_AND_WITHOUT
 def test_a_friend_who_has_said_everything_does_not_hold_the_line_up(room):
     room.meet("DB")
     room.press("C")
@@ -366,6 +394,7 @@ def test_a_friend_who_has_said_everything_does_not_hold_the_line_up(room):
     assert room.said("say", "praise/party_start") == pytest.approx([start], abs=2 * FRAME)
 
 
+@WITH_AND_WITHOUT
 def test_the_friend_on_stage_only_nods_while_the_line_is_said(room):
     room.meet("DB")
     room.press("C")
@@ -378,6 +407,7 @@ def test_the_friend_on_stage_only_nods_while_the_line_is_said(room):
     assert_nothing_is_said_over_the_line(room)
 
 
+@WITH_AND_WITHOUT
 def test_a_peek_that_was_under_way_is_over_before_the_line(room):
     room.meet("DB")
     room.press("C")
@@ -405,6 +435,7 @@ def test_the_turns_keep_to_the_beat_through_a_long_party(room):
     assert turns[-1] == pytest.approx(1.5 + 59 * 4.0, abs=0.04)
 
 
+@WITH_AND_WITHOUT
 def test_a_letter_brings_its_friend_at_once_however_new_the_party(room):
     room.meet("DB")
     room.press("C")
@@ -415,6 +446,7 @@ def test_a_letter_brings_its_friend_at_once_however_new_the_party(room):
     assert room.engine.friend == "fox"
 
 
+@WITH_AND_WITHOUT
 def test_a_letter_does_not_cut_a_count_that_has_only_just_begun(room):
     room.meet("CD")
     room.start()
@@ -438,6 +470,7 @@ def test_the_only_friend_met_stays_up_when_her_turn_comes(room):
     assert not room.said("hush")
 
 
+@WITH_AND_WITHOUT
 def test_a_friend_going_down_as_the_party_starts_comes_back_for_her_key(room):
     room.meet("DB")
     room.press("C")
@@ -481,6 +514,7 @@ def test_one_odd_frame_gives_one_hop_one_bar_and_one_swap_at_most(room, monkeypa
 # ------------------------------------------------------------------ Pip, Lily, the daisies
 
 
+@WITH_AND_WITHOUT
 def test_a_track_that_opens_on_its_first_beat_gets_a_hop_and_a_bar_for_it(room, monkeypatch):
     hops, bars = [], []
     companions = room.engine.companions
@@ -498,6 +532,7 @@ def test_a_track_that_opens_on_its_first_beat_gets_a_hop_and_a_bar_for_it(room, 
     assert len(hops) == 1 and len(bars) == 1
 
 
+@WITH_AND_WITHOUT
 def test_a_slap_and_a_wave_give_the_dance_back_when_they_are_over(room):
     companions = room.engine.companions
     room.start()
@@ -512,6 +547,7 @@ def test_a_slap_and_a_wave_give_the_dance_back_when_they_are_over(room):
     assert companions._pip_pose[0] == "cheer"
 
 
+@WITH_AND_WITHOUT
 def test_a_bar_line_does_not_cut_a_wave_short(room):
     companions = room.engine.companions
     room.start()
@@ -523,6 +559,7 @@ def test_a_bar_line_does_not_cut_a_wave_short(room):
     assert companions._lily(room.now) == "sit"
 
 
+@WITH_AND_WITHOUT
 def test_the_party_leaves_a_held_keys_daisy_open(room):
     daisies = room.engine.daisies
     room.start()
@@ -536,6 +573,7 @@ def test_the_party_leaves_a_held_keys_daisy_open(room):
 # ------------------------------------------------------------------ the end, and twice over
 
 
+@WITH_AND_WITHOUT
 def test_the_end_comes_once_and_nothing_is_said_after_it(room):
     room.meet("CD")
     room.start()
@@ -550,6 +588,7 @@ def test_the_end_comes_once_and_nothing_is_said_after_it(room):
     assert room.heard == []
 
 
+@WITH_AND_WITHOUT
 def test_a_party_cut_short_before_its_track_only_goes_quiet(room, monkeypatch):
     room.meet("CD")
     room.start()
@@ -564,6 +603,7 @@ def test_a_party_cut_short_before_its_track_only_goes_quiet(room, monkeypatch):
     assert room.heard == []
 
 
+@WITH_AND_WITHOUT
 def test_the_line_is_not_said_once_the_parent_has_asked_for_goodnight(room, monkeypatch):
     room.meet("DB")
     room.press("C")
@@ -574,6 +614,7 @@ def test_the_line_is_not_said_once_the_parent_has_asked_for_goodnight(room, monk
     assert not room.said("say") and not room.engine.party_line_pending
 
 
+@WITH_AND_WITHOUT
 def test_nobody_new_comes_on_the_frame_the_line_is_dropped_for_goodnight(room, monkeypatch):
     """With ``music.party_show`` off the stage updates before the audio calls the party off, so
     a friend brought on that frame would pop up only to sink with the rest."""
@@ -650,6 +691,7 @@ def test_the_same_script_twice_is_the_same_party_to_the_pixel(size):
 # ------------------------------------------------------------------ Space over the beat hops
 
 
+@WITH_AND_WITHOUT
 def test_space_takes_over_a_beat_hop_without_a_jump(room):
     companions, h = room.engine.companions, SIZE[1]
 
@@ -682,6 +724,7 @@ def _until_the_line(room) -> float:
     return room.now
 
 
+@WITH_AND_WITHOUT
 def test_an_overdue_sound_and_the_line_never_start_together(room):
     """The cow earns the party; one frame lasts from 0.23 s to 2.15 s, past the moo's time."""
     room.engine.name_seconds, room.engine.voice_seconds = lambda name: 0.5, lambda name: 1.0
@@ -694,6 +737,7 @@ def test_an_overdue_sound_and_the_line_never_start_together(room):
     assert line_at >= voice_at + 1.0 - 1e-6
 
 
+@WITH_AND_WITHOUT
 def test_the_music_is_told_to_wait_until_the_line_is_over(room):
     room.meet("DB")
     assert not room.engine.party_line_pending
@@ -711,6 +755,7 @@ def test_the_music_is_told_to_wait_until_the_line_is_over(room):
     assert not room.engine.party_line_pending
 
 
+@WITH_AND_WITHOUT
 def test_a_line_that_cannot_start_within_four_seconds_is_not_said(room):
     room.meet("DB")
     room.press("C")
@@ -724,6 +769,7 @@ def test_a_line_that_cannot_start_within_four_seconds_is_not_said(room):
     assert not room.said("say") and room.engine.friend is not None
 
 
+@WITH_AND_WITHOUT
 def test_a_letter_during_the_line_brings_its_friend_silently_and_does_not_cut_it(room):
     room.meet("DB")
     room.press("C")
@@ -745,6 +791,7 @@ def test_a_letter_during_the_line_brings_its_friend_silently_and_does_not_cut_it
     assert room.said("name", "iguana")
 
 
+@WITH_AND_WITHOUT
 def test_a_digit_during_the_line_is_only_acknowledged(room):
     room.meet("DB")
     room.press("C")
@@ -762,6 +809,7 @@ def test_a_digit_during_the_line_is_only_acknowledged(room):
     assert room.engine.counting.active
 
 
+@WITH_AND_WITHOUT
 def test_a_friend_called_back_from_her_way_down_during_the_line_says_nothing(room):
     room.meet("DB")
     room.press("C")
@@ -787,6 +835,7 @@ def test_the_first_turn_comes_on_during_the_line_and_only_nods(room):
     assert_nothing_is_said_over_the_line(room)
 
 
+@WITH_AND_WITHOUT
 def test_a_friend_soon_after_the_party_hushes_its_last_line(room):
     room.meet("CD")
     room.start()
@@ -822,6 +871,7 @@ def test_a_key_right_after_a_turn_changes_nobody_for_half_a_second(room):
     assert room.engine.friend == "rabbit"
 
 
+@WITH_AND_WITHOUT
 def test_a_key_after_the_party_brings_its_friend_without_a_wait(room):
     room.meet("CD")
     room.start()
@@ -845,6 +895,7 @@ def test_a_key_that_would_put_a_third_friend_on_the_page_is_only_acknowledged(ro
     assert room.engine.friend is None and room.engine.daisies.is_open("F")
 
 
+@WITH_AND_WITHOUT
 def test_there_are_never_more_than_two_friends_on_the_page(room):
     chance, most = random.Random(11), 0
     for _ in range(40):

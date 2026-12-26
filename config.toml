@@ -22,6 +22,10 @@ night_minutes = 5.0
 attract_calls = true
 # Music under the sunset.
 lullaby = true
+# The party: this many friends at once dance in a line on the bank, 5 at most, with petals, and
+# the keyboard lights breathe with the music. Fewer is lighter work. 0 = no line and none of
+# that: the friends only take turns, one at a time.
+party_dancers = 5
 # Bedtime, for a parent who wants play to end: after this many minutes of real play the sun
 # sets whatever the keys are doing, and that night stays (keys only show the sleeping page)
 # for `rest_minutes`. 0 = never. The goodnight gesture below starts the same bedtime by hand.

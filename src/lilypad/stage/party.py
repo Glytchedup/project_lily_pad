@@ -4,6 +4,9 @@ The audio engine says when it starts and ends. Friends come on without a word, s
 and Pip, Lily and the daisies dance along. Beats and bars are read from the track's
 ``BeatClock``, which the audio engine advances; until there is one, a beat is half a second
 counted from the start.
+
+With a dance line (``[stage] party_dancers``) those turns are solos in front of it, with a while
+between them for the line alone, and petals fall. Without one there is a friend up all the time.
 """
 
 from __future__ import annotations
@@ -13,12 +16,16 @@ import math
 from ..effects.animals import ANIMAL_LETTERS
 from ..lighting.keymap import KEY_MATRIX
 from . import cast
+from .danceline import FINALE_SECONDS, JUMP, JUMP_AFTER, JUMP_SECONDS, JUMPS, DanceLine
+from .petals import Petals
 
 FIRST_FRIEND = 1.5          # the rotation's first friend, after the start at the soonest
 LINE_SECONDS = 2.4          # the "party_start" clip (2.3 s) and a breath: nothing is said over it
 LINE_WITHIN = 4.0           # of the start: an announcement later than this is not made at all
 LATE_FRAME = 0.5            # the most one frame takes off that: a stall is not waiting
 SWAP_BEATS = 8
+OPENING_BEATS = 16          # the line comes in and dances this long before the first solo
+PULSE_BEATS = 2             # from one swell of the keyboard's lights to the next
 FREE_BEAT = 0.5             # seconds, while there is no beat clock
 BAR_BEATS = 4
 SWAY = 0.01                 # of the screen's height, either side; out and back in two beats
@@ -34,8 +41,14 @@ KEY_OF = {name: key for keys in (cast.DINOSAUR_KEYS, ANIMAL_LETTERS)
 
 
 class PartyShow:
-    def __init__(self, engine) -> None:
+    def __init__(self, engine, dancers: int) -> None:
         self._engine = engine
+        self._dancing = dancers > 0             # there is a dance line, and all that goes with it
+        self.line = DanceLine(engine, dancers)
+        self.petals = Petals(engine.art, engine.rng)
+        self._position = 0.0                    # beats since the start of the party
+        self._danced_at: float | None = None
+        self._bows: list[float] = []            # when Pip still has to jump with the line
         self.active = False
         self.clock = None
         self._line_due = False                  # the party is still to be announced
@@ -53,6 +66,9 @@ class PartyShow:
     def start(self, now: float, clock) -> None:
         self.active = True
         self.set_clock(clock)
+        if self._dancing:
+            self.line.start()
+            self._bows.clear()
         self._started = self._now = now
         self._index = self._bar = -1            # the clock's last beat and bar
         self._rebase = False
@@ -79,8 +95,54 @@ class PartyShow:
         self._engine.companions.pip_pose("idle", now)
         self._engine.companions.lily_pose("tummy", now)
         self._engine.clear_page(now)            # first: it hushes whatever is being said
-        if not self._engine.party_cut_short():
+        cut_short = self._engine.party_cut_short()
+        if not cut_short:
             self._engine.say("praise/party_end", now)
+        if self._dancing:
+            self._bow(now, bow=not cut_short and not self._engine.night.party_blocked)
+
+    def _bow(self, now: float, *, bow: bool) -> None:
+        """The line jumps together, Pip with it, while Lily waves. Or it only leaves."""
+        if not bow or not self.line.names:
+            self.line.leave()
+            return
+        self.line.end(now)
+        self._bows = [now + JUMP_AFTER + i * JUMP_SECONDS for i in range(JUMPS)]
+        self._engine.companions.lily_pose("wave", now + FINALE_SECONDS)
+
+    def toss(self, key: str, now: float) -> None:
+        """A key that brings nobody, during the party: flowers."""
+        if self._dancing and self.active:
+            self.petals.toss(key, now)
+
+    def clear(self) -> None:
+        """Off the page at once (the screen is going black)."""
+        self.line.clear()
+        self.petals.clear()
+        self._bows.clear()
+
+    @property
+    def pulse(self) -> float:
+        """0 to 1 and back every ``PULSE_BEATS``, while the line dances to a beat."""
+        if not (self.active and self._dancing and self._index >= 0):
+            return 0.0
+        return 0.5 - 0.5 * math.cos(2 * math.pi * self._position / PULSE_BEATS)
+
+    def dance(self, now: float) -> None:
+        """Once a frame, party or not: the line, which bows after the music, and the petals."""
+        elapsed = 0.0 if self._danced_at is None else max(0.0, now - self._danced_at)
+        self._danced_at = now
+        self.petals.update(now, more=self.active and self._dancing)
+        if not self.line.active:
+            return
+        if not self.active and self._engine.phase != "day":
+            self.line.leave()
+        self.line.update(now, elapsed, self._position)
+        if not self.line.finale:
+            self._bows.clear()
+        elif self._bows and now >= self._bows[0]:
+            self._bows.pop(0)
+            self._engine.companions.hop(now, JUMP, JUMP_SECONDS)
 
     def act(self, name: str, key: str, now: float) -> bool:
         """A friend's key during the party. False: treat it as at any other time."""
@@ -149,6 +211,8 @@ class PartyShow:
             self._open_daisies(now)
         if new_beat:
             self._engine.companions.hop(now, HOP, left * HOP_OF_BEAT)
+            if self._dancing and self._friend is not None:
+                self._friend.dip(now)
 
     def _hold_poses(self, now: float) -> None:
         """Pip's and Lily's part in the dance, around a wave or a slap's happy face."""
@@ -208,12 +272,26 @@ class PartyShow:
         met = self._engine.friends_met
         if not met:
             return
+        opening = self._due is None
+        on_time = not opening and self._position - self._due < 1.0
+        if self._dancing and (opening or up is not None):
+            # The line has the page to itself for a while.
+            if up is not None:
+                up.leave(now)
+            if not opening:
+                self.line.move_up()
+            self._due = ((self._due if on_time else self._position)
+                         + (OPENING_BEATS if opening else SWAP_BEATS))
+            return
+        if self._dancing and (name := self.line.centre()) is not None:
+            self._due = (self._due if on_time else self._position) + SWAP_BEATS
+            self._bring(name, KEY_OF[name], now, asked=False)
+            return
         turn = self._turn % len(met)
         if len(met) > 1 and up is not None and met[turn] == up.name:
             turn = (turn + 1) % len(met)        # already up: on to the next
         name, self._turn = met[turn], turn + 1
         # Counted from the beat this turn was due on, or a frame's lateness would add up.
-        on_time = self._due is not None and self._position - self._due < 1.0
         self._due = (self._due if on_time else self._position) + SWAP_BEATS
         if up is None or up.name != name:       # the only friend there is stays on
             self._bring(name, KEY_OF[name], now, asked=False)

@@ -12,6 +12,7 @@ DEFAULTS = {
     "night_minutes": 5.0,
     "attract_calls": True,
     "lullaby": True,
+    "party_dancers": 5,
     "wind_down_minutes": 0.0,
     "rest_minutes": 30.0,
     "hold_seconds": 6.5,

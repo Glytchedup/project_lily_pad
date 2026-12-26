@@ -41,6 +41,7 @@ _DAISIES = ((240, 138, 112), (250, 246, 236), (250, 206, 90))
 PIP_POSES = ("idle", "blink", "cheer")
 LILY_POSES = ("tummy", "wave", "sit", "sit_blink", "cheer")
 DAISY_STEPS = (0.35, 0.70, 1.0)
+BLOSSOM_HEIGHT, PETAL_SIZE = 0.055, 0.044     # of the party's flowers, in screen heights
 DUCKLING_HEIGHTS = (0.17, 0.14, 0.115)   # for up to five, six to eight, nine and ten
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
@@ -310,10 +311,14 @@ class StageArt:
         self._build_page()
         self.heroes = {name: self._hero(name) for name in cast.FRIENDS}
         self._small = self._build_small()
+        self._dancers = self._build_dancers()
         self.pip = self._build_pip()
         self.lily = self._build_lily() if lily else {}
         self.pad = self._build_pad()
+        self._sources = self._blooms()
         self.daisies = self._build_daisies()
+        self.blossoms, self.petals = self._build_petals()
+        del self._sources                        # painted size: not to be held
         self.ducklings = self._build_ducklings()
         texts = (*(cast.word_for(name) for name in cast.FRIENDS), *cast.NUMBER_WORDS,
                  cast.NIGHT_WORD)
@@ -575,6 +580,29 @@ class StageArt:
         """A friend's small picture, facing right; ``pose`` is ``"idle"`` or ``"step"``."""
         return self._small.get(name, {}).get(pose)
 
+    def _build_dancers(self) -> dict[str, pygame.Surface]:
+        """A small picture for the dance line of each friend that has no small pair."""
+        out = {}
+        for name, hero in self.heroes.items():
+            if name not in self._small:
+                height = cast.DANCE_HEIGHTS.get(name, cast.SMALL_HEIGHT) * self.layout.h
+                out[name] = _to_height(hero.image, height)
+        return out
+
+    def dancer(self, name: str) -> tuple[pygame.Surface, pygame.Surface | None] | None:
+        """A friend's pictures for the dance line: ``(idle, step)``, the second None if it has
+        no step, or None for a name nobody has."""
+        if (pair := self._small.get(name)) is not None:
+            return pair["idle"], pair["step"]
+        return (self._dancers[name], None) if name in self._dancers else None
+
+    def cover_low(self, surface: pygame.Surface, rect: pygame.Rect) -> None:
+        """Lay the bank over ``rect`` again below ``cover``. The engine's lip ends there, at its
+        lowest point under a friend at the centre; further out the lip is lower."""
+        part = rect.clip((0, self.cover, self.layout.w, self.layout.h - self.cover))
+        if part.h:
+            surface.blit(self.bank, part, part.move(0, -self.bank_top))
+
     # --------------------------------------------------------- the companions
 
     def _build_pip(self) -> dict[str, Sprite]:
@@ -627,9 +655,8 @@ class StageArt:
 
     # -------------------------------------------------------------- the props
 
-    def _build_daisies(self) -> list[tuple[Sprite, ...]]:
-        """Per colour, the bloom at each step of opening, anchored at the foot of its stem."""
-        height = self.layout.daisy_height
+    def _blooms(self) -> list[pygame.Surface]:
+        """One whole daisy of each colour, at the size it was painted."""
         blooms = []
         names = _table(self._stage, "props").get("daisies")
         if names:
@@ -638,7 +665,41 @@ class StageArt:
             except _ERRORS as exc:
                 log.warning("Ignoring the painted daisies, drawing them: %s", exc)
                 blooms = []
-        blooms = blooms or [self._drawn_daisy(colour) for colour in _DAISIES]
+        return blooms or [self._drawn_daisy(colour) for colour in _DAISIES]
+
+    def _build_petals(self) -> tuple[list[tuple[pygame.Surface, ...]], list[tuple[pygame.Surface, ...]]]:
+        """The party's tossed flowers and falling petals: per colour, one picture for each step of
+        a turn."""
+        size = self.layout.px(BLOSSOM_HEIGHT)
+        blossoms = []
+        for bloom in self._sources:
+            bloom = _cut(bloom, _ink(bloom))
+            head = _cut(bloom, pygame.Rect(0, 0, bloom.get_width(),
+                                           min(bloom.get_width(), bloom.get_height())))
+            head = _to_height(head, 3 * size)
+            # Eight petals: an eighth of a turn looks like the start again.
+            blossoms.append(tuple(_to_height(self._turned(head, 45 * i / 4), size) for i in range(4)))
+        petals = []
+        for colour in _DAISIES:
+            whole = pygame.Surface((96, 96), pygame.SRCALPHA)
+            pygame.draw.ellipse(whole, _mix(colour, (120, 60, 80), 0.35), (4, 26, 88, 44))
+            pygame.draw.ellipse(whole, colour, (9, 31, 78, 34))
+            petals.append(tuple(_to_height(self._turned(whole, 45 * i), self.layout.px(PETAL_SIZE))
+                                for i in range(8)))
+        return blossoms, petals
+
+    @staticmethod
+    def _turned(image: pygame.Surface, degrees: float) -> pygame.Surface:
+        """Turned about its middle, on a square of the same height."""
+        turned, side = pygame.transform.rotozoom(image, degrees, 1.0), image.get_height()
+        out = pygame.Surface((side, side), pygame.SRCALPHA)
+        out.blit(turned, turned.get_rect(center=(side // 2, side // 2)),
+                 special_flags=pygame.BLEND_RGBA_ADD)
+        return out
+
+    def _build_daisies(self) -> list[tuple[Sprite, ...]]:
+        """Per colour, the bloom at each step of opening, anchored at the foot of its stem."""
+        height, blooms = self.layout.daisy_height, self._sources
         return [tuple(_trimmed(_to_height(bloom, height * step), 0.5, 1.0) for step in DAISY_STEPS)
                 for bloom in blooms]
 
@@ -693,9 +754,11 @@ class StageArt:
             "friends": total(s for hero in self.heroes.values()
                              for s in (hero.image, *(patch for _, patch in hero.shut))),
             "small": total(image for poses in self._small.values() for image in poses.values()),
+            "dancers": total(self._dancers.values()),
             "words": total(s.image for s in self._words.values()),
             "companions": total(s.image for s in (*self.pip.values(), *self.lily.values(), self.pad)),
             "props": total(s.image for s in (*(b for steps in self.daisies for b in steps),
-                                             *self.ducklings)),
+                                             *self.ducklings))
+            + total(image for turning in (*self.blossoms, *self.petals) for image in turning),
             "tones": total(dim for _, dim in self._tones.values()),
         }

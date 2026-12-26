@@ -2,7 +2,8 @@
 
 A pressed key glows and fades, the friend's key stays warm while the friend is up (more softly
 while the friend is only in the idle show), and the board goes amber at dusk and dark at
-goodnight. Nothing moves across the keys, and apart from a key lighting up under a press, every
+goodnight. At a party the whole board breathes with the music, a little and slowly. Nothing
+moves across the keys, and apart from a key lighting up under a press, every
 change is a slow one.
 """
 
@@ -16,6 +17,7 @@ AMBER = (48, 28, 6)
 OFF = (0, 0, 0)
 CORAL = (184, 106, 86)              # #F08A70, calmed
 FRIEND = (132, 96, 54)
+PULSE = (24, 11, 20)                # what the swell of the music at a party adds, at the most
 
 PRESS_FADE_SECONDS = 1.2
 FRIEND_FADE_SECONDS = 0.8           # the friend's key warms and cools this slowly
@@ -28,6 +30,7 @@ DIM = 0.5                           # a press after the day is over
 BEDTIME_SECONDS = 4.0               # a glow brighter than goodnight allows comes down this slowly
 OVER_TINT = 0.25                    # what a press then adds, at least, to the friend's own key
 LONGEST_STEP = 0.05                 # a frame that took longer does not hurry the friend's tint
+PULSE_SPEED = 4.0                   # of a whole swell a second: a jump in the beat stays soft
 
 #: phase: (resting colour, seconds to get there, strength of the friend's tint, seconds to that)
 PHASES = {
@@ -55,6 +58,7 @@ class StageLighting(LightingEngine):
         self._glows: dict[tuple[int, int], list] = {}       # cell: [pressed at, brightest colour]
         self._warm: dict[tuple[int, int], float] = {}       # cell: share of the friend's tint
         self._followed_at: float | None = None
+        self._pulse = 0.0                   # share of the party's swell
         self._sent = self._at_bedtime = blank_grid()     # last sent, and when goodnight began
         self._waking = False
         self._woke_at = float("-inf")
@@ -70,7 +74,10 @@ class StageLighting(LightingEngine):
 
         passed = 0.0 if self._followed_at is None else now - self._followed_at
         self._followed_at = now
-        step = max(0.0, min(LONGEST_STEP, passed)) / FRIEND_FADE_SECONDS
+        passed = max(0.0, min(LONGEST_STEP, passed))
+        swell, most = getattr(engine, "dance_pulse", 0.0), PULSE_SPEED * passed
+        self._pulse += max(-most, min(most, swell - self._pulse))
+        step = passed / FRIEND_FADE_SECONDS
         warmest = 1.0
         if (friend := KEY_MATRIX.get(engine.friend_key)) is None:
             friend, warmest = KEY_MATRIX.get(engine.show_key), SHOW_TINT
@@ -100,6 +107,7 @@ class StageLighting(LightingEngine):
         if on:
             self._glows.clear()
             self._warm.clear()
+            self._pulse = 0.0
             self._sent = self._at_bedtime = blank_grid()
             self._phase_since = float("-inf")     # a change in the dark is over at once
         else:
@@ -148,7 +156,7 @@ class StageLighting(LightingEngine):
             self._waking, self._woke_at = False, now
         up = _part(now - self._woke_at, WAKE_SECONDS)
         *full, strength = self._ambient(now)
-        rest = [value * up for value in full]
+        rest = [(value + lift * self._pulse) * up for value, lift in zip(full, PULSE)]
         plain = tuple(round(value) for value in rest)
         grid = [[plain] * COLS for _ in range(ROWS)]
 

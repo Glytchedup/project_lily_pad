@@ -501,23 +501,24 @@ def test_in_the_loop_a_late_frame_cannot_put_the_track_before_the_line(loop, sta
 
 
 @pytest.mark.parametrize("stage_first", [False, True])
-@pytest.mark.parametrize("page", ["a friend up", "empty"])
+@pytest.mark.parametrize("page", ["a friend up", "empty", "empty, dance line"])
 def test_in_the_loop_a_party_called_off_in_its_opening_brings_nobody_new(loop, stage_first, page):
     """The parent's goodnight completes between the party's start and its track. The rotation's
-    first turn falls in there, 1.5 s after the start."""
-    if page == "empty":     # seven friends, long gone, and the 11th press (3 are the combo) is SPACE
+    first turn falls in there, 1.5 s after the start; with a dance line it falls much later."""
+    if page != "a friend up":   # seven friends, long gone, and the 11th press (3 are the combo) is SPACE
         script, down, reward = [*PARTY_KEYS[:7], poke("SPACE", 20.0)], 16.0, dict(
             reward_rule="play", reward_presses=11, reward_seconds=600.0)
     else:
         script, down, reward = PARTY_KEYS, 5.0, {}
-    settings = dict(stage_first=stage_first, reward=reward)
+    settings = dict(stage_first=stage_first, reward=reward,
+                    party_dancers=0 if page == "empty" else 5)
     script = [*script, goodnight_combo(down)]
     calm = loop(script, 30.0, goodnight_hold=60.0, **settings)
     (began,), track = calm.parties, calm.tracks[0]
     turns = [at for at, _, met, party in calm.brought if party and not met]
     if page == "empty":
         assert turns and began < turns[0] < track
-    assert page != "empty" or began == pytest.approx(20.0, abs=2 * DT)
+    assert page == "a friend up" or began == pytest.approx(20.0, abs=2 * DT)
     opening = round((track - began) / DT)
     # Every frame around the rotation's first turn and the two ends, and a sample between.
     first = round(1.5 / DT)

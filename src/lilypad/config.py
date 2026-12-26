@@ -110,6 +110,7 @@ class StageConfig:
     lullaby: bool = True               # music under the sunset
     wind_down_minutes: float = 0.0     # engaged play before a bedtime's dusk; 0 = never
     rest_minutes: float = 30.0         # asleep this long and a new day starts
+    party_dancers: int = 5             # friends in the party's dance line, 5 at most; 0 = no line
     hold_seconds: float = 6.5          # a friend stays this long after the last press
     word: bool = True                  # print the friend's name
     goodnight_combo: tuple[str, ...] = ("LEFTSHIFT", "RIGHTSHIFT", "ENTER")
@@ -188,12 +189,13 @@ def _load_stage(data: dict) -> StageConfig:
         raise ValueError(f"stage.goodnight_combo has an empty key name: {combo!r}")
     if len(set(combo)) < 2:
         raise ValueError("stage.goodnight_combo needs 2 different keys: one is too easy to mash")
+    dancers = _count(data, "stage.party_dancers", StageConfig.party_dancers, minimum=0)
     return StageConfig(
         light=_choice(data, "stage.light", StageConfig.light, "day", "moon"),
         hold_seconds=hold, word=_flag(data, "stage.word", StageConfig.word),
         attract_calls=_flag(data, "stage.attract_calls", StageConfig.attract_calls),
         lullaby=_flag(data, "stage.lullaby", StageConfig.lullaby),
-        goodnight_combo=combo, **minutes)
+        party_dancers=min(5, dancers), goodnight_combo=combo, **minutes)
 
 
 def _stage_for(data: dict, mode: str) -> StageConfig:

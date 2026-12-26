@@ -357,8 +357,16 @@ given it is a starting guess, not a measurement: record the real one and fix thi
 
 **The party**
 - [ ] Meet 8 different animals. The narrator's party line is heard whole, then the song starts
-      (3 to 8 s after the party begins), and friends take turns with no fireworks or flashing.
-      The closing line follows the song.
+      (3 to 8 s after the party begins), and the friends met come in one by one and
+      dance in a line, with a solo in front of the sun now and then. No fireworks or flashing.
+      The closing line follows the song, they jump twice together and go.
+- [ ] 60 fps holds with five dancers, a wide solo (alligator, whale) and flowers in the air. If
+      not, try `stage.party_dancers = 3`, and record both:
+      `python -m lilypad.bench --mode stage --scenario party --display`.
+- [ ] During the party SPACE tosses flowers and a letter gets its friend at once with its name.
+- [ ] The keyboard lights swell softly with the music and do not flicker.
+- [ ] The dancing fits the song. A parent's own song without a `.beats.json` map gets a steady 120
+      beats a minute whatever its own beat is (`tools/art/beatmap.py` writes the maps).
 - [ ] While the party line sounds, a letter brings its friend without a word and a digit only
       opens its daisy and taps.
 

@@ -67,6 +67,14 @@ SMALL_HEIGHTS = {
 }
 SMALL_HEIGHT = 0.18                      # of a friend with no row above
 
+#: The same, in the party's dance line, for friends who have no ``step`` picture.
+DANCE_HEIGHTS = {
+    "cow": 0.23, "duck": 0.16, "jellyfish": 0.19, "narwhal": 0.17, "pig": 0.20, "sheep": 0.19,
+    "whale": 0.18, "xrayfish": 0.16,
+}
+#: Friends whose picture ends in a straight cut that has to stay behind the grass.
+CUT = frozenset({"cow", "pig"})
+
 #: Where a ``step`` picture lies on its ``idle`` one, ``(right, down)`` as fractions of the canvas
 #: height, for the steps painted as a whole new pose (the others are joined to their idle and need
 #: none). Flyers are laid head on head, so that only the wings beat. Walkers and hoppers move

@@ -145,7 +145,8 @@ class IdleShow:
         lay = engine.layout
         shore = SHORE * lay.h
         way = _levelled([min(shore, lay.crest(x)) for x in range(lay.w)], round(LEVEL_OVER / 2 * lay.w))
-        self._way = tuple(y + SINK * lay.h for y in way)      # the ground, for each column
+        #: The ground small friends stand on, for each column of the screen.
+        self.way = tuple(y + SINK * lay.h for y in way)
         self._deck: list[str] = []            # who is still to come before anybody comes again
         self._last: str | None = None         # who came last, in this show or the one before
         self._call_after = float("-inf")      # no call before this
@@ -256,7 +257,7 @@ class IdleShow:
             if len(ahead) >= MOST_CROSSING or (ahead and (ahead[-1].leaving
                                                           or ahead[-1].through(now) < NEXT_AT)):
                 return
-            self._newest = _Crosser(name, engine.art, self._way, now)
+            self._newest = _Crosser(name, engine.art, self.way, now)
             self._crossers.append(self._newest)
             self._crossed += 1
         else:
@@ -300,14 +301,9 @@ class IdleShow:
 
     def draw(self, surface: pygame.Surface, now: float, tone) -> None:
         """Every figure; the engine lays the bank's lip over them afterwards."""
-        art = self._engine.art
         for crosser in self._crossers:
             crosser.draw(surface, now, tone)
-        # The engine's lip ends at ``art.cover``, its lowest point under a friend at the centre.
-        # Further out it is lower, so the rows below go back here.
-        below = pygame.Rect(0, art.cover, art.layout.w, art.layout.h - art.cover)
         for crosser in self._crossers:
-            if (part := crosser.bounds(now).clip(below)).h:
-                surface.blit(art.bank, part, part.move(0, -art.bank_top))
+            self._engine.art.cover_low(surface, crosser.bounds(now))
         if self._peeker is not None:
             self._peeker.draw(surface, now, tone)

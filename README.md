@@ -16,10 +16,9 @@ With nobody at the keys for 5 minutes, small friends walk and fly across the pag
 they are still here. After 5 more the sun sets to a lullaby, the page says night night and
 the screen goes dark. **Any key brings play back at once**, and does its normal thing.
 Each time the screen goes dark like that, the stage and the pond change places behind it.
- Eight different animals earn a party: the narrator says so, the song follows, and
-the friends met take turns dancing. From sunset on no party starts, and one still
-waiting then is dropped.
-A new day starts the count towards a party again.
+Eight different animals earn a party: the narrator says so, the song follows, and the friends
+met dance in a line, with a solo in front of the sun now and then. From sunset on no party
+starts, and one still waiting then is dropped. A new day starts the count towards a party again.
 
 **Classic** (`mode = "classic"`, and the pond's turn in `shuffle`) is the busy pond, and the
 list below, *The sound* and *The pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
@@ -235,6 +234,7 @@ classic pond. On the stage:
 | `stage.lullaby` | `true` | music under the sunset |
 | `stage.wind_down_minutes` | `0.0` | engaged play before a bedtime sunset; `0` = never |
 | `stage.rest_minutes` | `30.0` | how long a bedtime's dark lasts before a key starts a new day |
+| `stage.party_dancers` | `5` | friends in the party's dance line, 5 at most; `3` is lighter work, `0` = no line, petals or breathing lights |
 | `stage.hold_seconds` | `6.5` | how long a friend stays after the last press |
 | `stage.word` | `true` | print the friend's name |
 | `stage.goodnight_combo` | `["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]` | parent's goodnight gesture: starts a bedtime, or ends one that has gone dark; at least 2 different keys, named as in `escape.combo` (a misspelled name never matches) |

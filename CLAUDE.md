@@ -250,7 +250,7 @@ keys it climbs down a ladder: rest, the idle **show** (`attract_minutes`), then 
 `[experience] mode` picks `stage`, `classic` or `shuffle` (the two take turns, `rotation.py`).
 `config.toml` sets `shuffle`; `config.legacy.toml` and a config with no `[experience]` table run
 classic (the dataclass default). `install.sh` keeps an existing `/etc/lilypad/config.toml`. Settings
-are `[stage]` (`config.StageConfig`); the design decisions are `PLAN.md` D45 to D52, and the ladder's
+are `[stage]` (`config.StageConfig`); the design decisions are `PLAN.md` D45 to D53, and the ladder's
 rung by rung contract is `docs/stage/SPEC-16-idle-ladder.md`.
 
 | File | Holds |
@@ -262,7 +262,9 @@ rung by rung contract is `docs/stage/SPEC-16-idle-ladder.md`.
 | `press.py` | `PressClassifier`: a poke or a palm slap, from key-down times |
 | `friend.py` | one friend: rise, name and sound, peekaboo, exit |
 | `counting.py` | ducklings for the digits |
-| `party.py` | the friends taking turns to the music |
+| `party.py` | the party: solos and turns to the music, and the bow when it ends |
+| `danceline.py` | the friends dancing in a line on the bank (`[stage] party_dancers`; 0 = no line) |
+| `petals.py` | the party's falling petals and tossed flowers |
 | `night.py` | day, dusk, goodnight, night, and the light on the page; nap or bedtime |
 | `idleshow.py` | the show: small friends crossing, others looking in |
 | `art.py` | every picture, built at startup; `PageGrade`, dimmed copies |
@@ -280,6 +282,11 @@ Rules that are easy to break:
   `wind_down_minutes`) may hold a child off, for `rest_minutes`. A new way for the toy to stop
   answering needs Dave's yes.
 - **The show is not a subject.** `may_replace` and `subjects()` ignore it, and nobody in it counts as met.
+- **The dance line is not a subject either**: it must never make a key wait. A dancer sinks as its
+  big self comes up, so nobody is on the page twice.
+- **With `party_dancers = 0` the party is pixel-identical to the one before the line.** Draw from
+  `engine.rng` for the line and petals only while a party with a line is on.
+- **The cow and the pig (`cast.CUT`) end in a straight cut** and stay on the bank, away from its ends.
 - **The night is the stage's only darkness.** `display.sleep_timeout` is the pond's; the stage never reads it.
 - **A change-over happens only on a dark screen, never after a bedtime** (`Turns.due`, then
   `Turns.change` in `main()`). Whatever must outlive it (display, input, mapper, escape hatch, stats,
@@ -289,7 +296,7 @@ Rules that are easy to break:
   (`SYN_DROPPED`), and `keys_lost` wakes the toy when it cannot say which keys were tapped.
 - **The lullaby and the party's track share `pygame.mixer.music`.** Both go through `StageAudio`.
 - **The stage decides, sound and lights follow.** Audio and lights act on the cues the engine
-  emits (lights also read the raw key-down, `friend_key`, `show_key` and `phase`). `StageAudio.on_action` is
+  emits (lights also read the raw key-down, `friend_key`, `show_key`, `phase` and `dance_pulse`). `StageAudio.on_action` is
   silent: a new sound is a new cue or cue use, emitted by the engine.
 - **Stage loop steps live in `stage/runtime.py`.** `__main__`, `tools/art/filmstrip.py`,
   `tools/art/capture.py --stage` and `lilypad.bench` call it, so the tools measure the real app; a

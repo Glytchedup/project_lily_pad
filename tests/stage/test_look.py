@@ -346,6 +346,7 @@ def test_the_small_pictures_keep_within_their_memory():
     held = sum(4 * art.small(name, pose).get_width() * art.small(name, pose).get_height()
                for name in art.small_names for pose in ("idle", "step"))
     assert art.held()["small"] == held <= 14_000_000
+    assert 0 < art.held()["dancers"] <= 3_000_000
 
 
 def test_dimmed_copies_of_a_busy_page_are_not_made_twice():

@@ -7,8 +7,9 @@ pre-1.0, so everything lands under Unreleased until first on-device verification
 ## [Unreleased]
 
 ### Added (2026-12-26, the toy never stops answering; exploratory branch `explore/toddler-first-redesign`)
-Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D49 to D52.
+Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D49 to D53.
 
+- **The party has a dance line.** While the song plays, up to five of the friends she has met come in one by one along the bank and bounce on the beat with Lily and Pip. Every few bars the one in the middle takes a solo at full size in front of the sun, then the line moves up a place and somebody new comes in. A letter brings that friend for a solo and says its name; a key that brings nobody tosses flowers. Petals fall, and the keyboard lights swell softly every two beats. When the song ends they jump twice together and go. `stage.party_dancers` (5) sets how many; 3 is lighter work, 0 is the party as it was, one friend at a time.
 - **An idle show instead of a dead page.** After `stage.attract_minutes` (5) with no key, small friends walk, hop and fly across the page along the bank, and now and then one looks in at full size with its word. The narrator stays silent; with `stage.attract_calls` a friend calls softly, at most once in 45 s. Any key sends them behind the bank and does its normal thing.
 - **Night night instead of the black screen.** After `stage.night_minutes` (5) more with no key the sun sets, the page says "night night" and the screen goes dark. This is a nap: any key-down, a lone Shift too, ends it at any point, the light comes back, and that same press acts. The stage no longer reads `display.sleep_timeout`.
 - **A bedtime is still a bedtime.** An evening the parent asks for (both Shifts + Enter, 2 s) keeps its `stage.rest_minutes`. Play no longer ends by itself: `stage.wind_down_minutes` is now 0 by default.

@@ -82,7 +82,7 @@ class StageEngine:
         self.daisies = Daisies(self.art)
         self.companions = Companions(self.art, self.rng)
         self.counting = Counting(self)
-        self.party_show = PartyShow(self)
+        self.party_show = PartyShow(self, dancers=cfg.stage.party_dancers)
         self.night = Night(self, cfg.stage)
         #: What plays while nobody is at the keys. ``attract`` is the pond's, and stays None.
         self.idle_show = IdleShow(self, calls=cfg.stage.attract_calls)
@@ -105,6 +105,11 @@ class StageEngine:
     @property
     def party(self) -> bool:
         return self.party_show.active
+
+    @property
+    def dance_pulse(self) -> float:
+        """How far the dance has the keyboard's lights up, 0 to 1."""
+        return self.party_show.pulse
 
     @property
     def beat_clock(self):
@@ -223,10 +228,14 @@ class StageEngine:
                 self._friend.repeat(now)
             elif self.may_replace(now):
                 self.bring(name, key, now)
-        elif kind == "number":
+            return
+        if kind == "number":
             if not self.party_show.announcing(now):
                 self.counting.press(action.count, key, now)
-        elif kind == "space":
+            return
+        if self.party:
+            self.party_show.toss(key, now)
+        if kind == "space":
             if self.companions.hop(now):
                 self.emit(Cue("boing"))
         elif kind == "enter":
@@ -310,6 +319,7 @@ class StageEngine:
         self._act_on_held_back(now)
         if self.party:
             self.party_show.update(now)
+        self.party_show.dance(now)
         self.counting.update(now)
         for friend in self._outgoing:
             friend.update(now)
@@ -335,8 +345,10 @@ class StageEngine:
             return
         now, art, tone = self._now, self.art, self._tone
         surface.blit(art.page, (0, 0))
+        self.party_show.petals.draw_behind(surface, now, tone)
         self._draw_subjects(surface, now)
         self.daisies.draw(surface, now, tone)
+        self.party_show.petals.draw_front(surface, now, tone)
         word = self.night.word(now) or self.counting.word(now)
         if word is None and self._friend is not None:
             word = self._friend.word(now)
@@ -350,9 +362,10 @@ class StageEngine:
 
     def _draw_subjects(self, surface: pygame.Surface, now: float) -> None:
         """The friend or the ducklings, with the bank's lip in front of them; the idle show's
-        figures go behind both."""
+        figures and the dance line go behind both."""
         friends = [*self._outgoing, *([self._friend] if self._friend is not None else [])]
-        areas = [*self.idle_show.bounds(now), *(f.bounds(now) for f in friends)]
+        line = self.party_show.line
+        areas = [*self.idle_show.bounds(now), *line.bounds(now), *(f.bounds(now) for f in friends)]
         if (ducklings := self.counting.bounds(now)) is not None:
             areas.append(ducklings)
         if not areas:
@@ -363,6 +376,7 @@ class StageEngine:
         if lip.h:
             surface.blit(art.behind, lip, source)
         self.idle_show.draw(surface, now, self._tone)
+        line.draw(surface, now, self._tone)
         for friend in friends:
             friend.draw(surface, now, self._tone)
         if ducklings is not None:
@@ -397,6 +411,7 @@ class StageEngine:
     def _go_dark(self, now: float) -> None:
         self.asleep, self._slept_at = True, now
         self.idle_show.clear()
+        self.party_show.clear()
         self._friend, self._outgoing = None, []
         self._subject_at = float("-inf")
         self.counting.clear()
@@ -422,6 +437,8 @@ class StageEngine:
         self.last_action_time = now
         self.key_came_down = True
         self.idle_show.leave(now)
+        if not self.party:
+            self.party_show.line.leave()         # they were taking their bow
         woken, self.asleep = self.asleep, False
         if woken:
             log.info("screen woken by a keypress")

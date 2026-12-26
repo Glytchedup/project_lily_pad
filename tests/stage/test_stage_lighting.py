@@ -477,3 +477,22 @@ def test_the_real_evening_goes_dark_without_a_cut_and_wakes_amber():
     assert rest[0] > rest[1] > rest[2] > 0
     assert light(rest) < light(board.key(sleeper)) < light(CREAM)
     engine.close()
+
+
+def test_the_whole_board_breathes_with_a_party_and_gently():
+    import math
+    board = Board()
+    start = board.now
+    for _ in range(round(6 * FPS)):
+        board.engine.dance_pulse = 0.5 - 0.5 * math.cos(2 * math.pi * (board.now - start))
+        board.run(1 / FPS)
+    assert_gentle(board.frames)
+    brightest = max(board.frames, key=lambda frame: light(frame[0][0]))
+    assert colours(brightest) == {brightest[0][0]}               # every key alike
+    assert 1.15 < light(brightest[0][0]) / light(CREAM) < 1.45
+    board.engine.dance_pulse = 1.0                               # a beat that jumps, and the end
+    board.run(1.0)
+    board.engine.dance_pulse = 0.0
+    board.run(1.0)
+    assert_gentle(board.frames)
+    assert colours(board.backend.last_grid) == {CREAM}
