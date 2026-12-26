@@ -9,7 +9,7 @@
 sync
 echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 python3 - <<'PY'
-import base64, csv, glob, hashlib, marshal, os, sys
+import base64, csv, glob, hashlib, importlib.util, marshal, os, sys, warnings
 
 site = glob.glob("/opt/lilypad/venv/lib/python3*/site-packages")[0]
 checked = bad = 0
@@ -35,11 +35,17 @@ for record in glob.glob(site + "/*.dist-info/RECORD"):
         if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != row[1][7:]:
             print("BAD ", row[0])
             bad += 1
+warnings.simplefilter("ignore")
 compiled = glob.glob(site + f"/**/*.cpython-{sys.version_info[0]}{sys.version_info[1]}.pyc", recursive=True)
 for path in compiled:
     try:
         with open(path, "rb") as f:
-            marshal.loads(f.read()[16:])
+            cached = marshal.loads(f.read()[16:])
+        # Python runs this copy, not the source, so it must equal the source compiled afresh.
+        with open(importlib.util.source_from_cache(path), "rb") as f:
+            fresh = compile(f.read(), path, "exec", dont_inherit=True, optimize=0)
+        if cached != fresh:
+            raise ValueError("differs from its source")
     except Exception as exc:
         print("BAD ", path, exc)
         bad += 1
