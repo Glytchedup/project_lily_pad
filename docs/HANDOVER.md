@@ -1,127 +1,51 @@
-# Handover: Lily Pad, the stage is built; the idle ladder, taking turns and recorded calls are next
+# Handover: Lily Pad, the stage with its idle ladder, taking turns with the pond
 
-_Written 2026-12-25, at the end of the session that built the stage (draft PR #8)._
+_Written 2026-12-26, at the end of the session that finished draft PR #8._
 
 ## Goal
 
-Dave asked for a first-principles redesign of the toddler keyboard toy for his 20-month-old daughter:
-a new exploratory branch, a complete working build, up to $15 for art and sound. That produced **the
-stage** (one key brings one friend), now in draft PR #8. He then tried it on his PC and asked for four
-more things. None of them is built yet; they are the work this handover passes on.
-
-1. **The toy never stops responding.** His words: "after 5 minutes we should shift to a fun
-   'screensavery' mode that reminds her that the animals are here.... and after another 5 minutes of
-   no keys we should play night night - 'taking over' for the old black screen mode... hitting a key
-   should always wake it up and go back to active play mode."
-2. **The two experiences take turns by themselves.** "I'd like it if the modes shuffled
-   automatically." He chose the option where the change happens behind a dark screen.
-3. **Running animals stay in the rotation.** "I'd like the running animal mode (or some form of that)
-   to still be part of the rotation where it makes the most sense."
-4. **Spend some of the money.** "how can we use at least some of that to really make some aspect of
-   this amazing?"
+A first-principles redesign of the toddler keyboard toy for a 20-month-old, on the exploratory branch
+`explore/toddler-first-redesign` (draft PR https://github.com/Glytchedup/project_lily_pad/pull/8 into
+`main`). It is built: the stage, the idle show, the nap any key ends, taking turns with the pond, and a
+recorded call for each of the 30 friends with one lullaby.
 
 ## State
 
-- **Branch and PR.** `explore/toddler-first-redesign`, pushed. Draft PR
-  https://github.com/Glytchedup/project_lily_pad/pull/8 into `main`, 0 commits behind `main`
-  (`d2a737f`). No merge, no Pi deploy.
-- **The stage is complete and checked at `1138a8c`:**
-  - Windows: 7314 passed, 6 skipped. Linux (WSL Debian, `~/lp-venv257`): 7224 passed, 16 skipped; the
-    extra skips are the `tests/tools` modules, because that venv has no PIL or numpy.
-  - Classic and legacy film strips are byte-identical to the oracle in `work/toddler/oracle/shipped_a`
-    and `legacy_a` (commands in CLAUDE.md, "The stage").
-  - Soak: `LILYPAD_SOAK_MINUTES=30 LILYPAD_SOAK_SEEDS=200-231 pytest tests/stage/test_soak.py`, 36 passed.
-  - Bench: 58.5 of 60 fps in `--mode stage --scenario busy|party|evening`; worst frames 3.4, 3.4, 6.0 ms.
-  - Two Codex adversarial reviews and four checker rounds; reports in `work/toddler/review/`.
-- **Dave has seen it** (`python -m lilypad --dev`) and two before/after sheets
-  (`work/toddler/before_after_1.png`, `after_2.png`). His reaction to the 10-minute wind-down was
-  "why does it stop working?", which led to ask 1.
-- **Design for the four asks:** `docs/stage/SPEC-16-idle-ladder.md`. It is the contract: the ladder
-  table, the rules, the idle show, taking turns, and the names the builders' modules share. An advisor
-  review shaped it. `docs/stage/SPEC.md` holds sections 1 to 15, which the stage's tests pin.
-- **Parked in the last code commit (`wip(stage)`):** `StageConfig.attract_minutes`, `night_minutes`,
-  `attract_calls`, `lullaby`; `experience.mode = "shuffle"` is accepted and starts on the stage;
-  `runtime.rotates(cfg)`; the `lullaby` cue is documented. Nothing reads any of these yet, and no
-  default that changes behaviour has moved, so the suite is still green.
-- **Three spikes are done, so do not repeat them:**
-  - *Changing over in one process is safe for memory.* `docs/stage/handover/spike.py` builds the stage,
-    closes it, builds the pond, closes it, again and again at 1920x1080 under WSL. Resident memory is
-    169 MB with the stage alone, 293 MB with the pond on top, then levels at about 315 MB and stays
-    there over four cycles. A build takes 2.3 to 4.4 s (stage) and 1.2 to 2.9 s (pond). Leave the pond's
-    caches loaded: clearing every cache by reflection broke Pip's art (`KeyError: 'pip'`).
-  - *Recorded animal calls can be made on the ledgered route.* `bytedance-seed/seed-audio-1-0` and
-    `-1-5` through OpenRouter's `/audio/speech` (`docs/stage/handover/sfx.py`), about $0.005 to $0.02 a
-    take. The prompt decides everything: "a cow mooing once, warm and gentle" gave a human grunt;
-    "Sound effect: a real cow moos once in a meadow. No speech." and "Nature field recording, no
-    people, no voice, no narration: a real mallard duck quacks three times by a pond. Animal sound
-    effect." gave a cow and a duck.
-  - *A listening model can check clips.* `docs/stage/handover/hear.py google/gemini-4-neon FILES`
-    answers in JSON (what it heard, which animal, speech, music, scary 0 to 3, clean, count). It heard
-    the present synth moo as "two soft low hollow owl hoots", which is why the calls are the place to
-    spend. Probe clips are in `work/toddler/calls/probe/`.
-- **Money.** $1.48 of the $15 is spent (`work/spend-toddler.json`).
-- **Nothing has run on the Pi.** A Pi that is already installed stays classic until
-  `/etc/lilypad/config.toml` gets an `[experience]` table.
+- **Checked on the PC only.** The PR body has the results; CLAUDE.md, "The stage", has the commands.
+- **Not checked:** nothing has run on the Pi, and nobody has judged the calls, the lullaby or the mix by
+  ear. `VERIFY.md` section 7d is the list for the device.
+- **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
+  (sections 1 to 15), SPEC-16 wins. Reasons are `PLAN.md` D45 to D52.
+- **Money:** $3.57 of the $15 is spent (`work/spend-toddler.json`, git-ignored). The OpenRouter account
+  has about $0.6 left, and at that level it refuses parallel requests: send one at a time.
 
 ## Next step
 
-**First: read `docs/stage/SPEC-16-idle-ladder.md`, then flip the parked defaults and start the four
-builders.** The order after that:
+Dave plays with it (`python -m lilypad --dev`) and listens. Then he decides on merging and on the Pi.
+An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic until that file gets
+`[experience] mode = "shuffle"`. A config copied from an earlier state of this branch has
+`wind_down_minutes = 10.0`; set it to `0.0`, or play ends after ten minutes.
 
-1. **Flip the defaults** (the suite goes red here until the flow builder lands, so do it right before
-   step 2): `git apply docs/stage/handover/config-toml-idle-ladder.patch` (shipped `mode = "shuffle"`,
-   the new `[stage]` keys and their comments, `wind_down_minutes = 0.0`), and set
-   `StageConfig.wind_down_minutes` to `0.0` in `src/lilypad/config.py`.
-2. **Build, four builders at once, each owning its own files:**
+## Parked / accepted
 
-   | Builder | Model | Owns | Builds |
-   |---|---|---|---|
-   | flow | Opus | `stage/night.py`, `engine.py`, new `idleshow.py`, `friend.py`, `companions.py`, `counting.py`, `daisies.py`, `party.py`, `runtime.py`, `lighting/stage.py`, `bench.py`, `tools/art/filmstrip.py`, and `tests/stage` except the sound and look tests | the ladder (SPEC 16.3, 16.4), the idle show (16.5), `day_over`, `start_dark`, the lights, film scenarios `show` and `nap`, a soak that crosses the ladder |
-   | art | Sonnet | `stage/art.py`, `layout.py`, `cast.py`, `tools/art/stage_pack.py`, `stage_eyes.py`, `assets/stage/**`, `tests/stage/test_look.py`, pack and budget tests | `StageArt.small(name, pose)` and `small_names`: small right-facing pictures (idle and step) for the friends whose kit folder has `step.webp`, at most 14 MB at 1080p, start-up at most 0.4 s slower |
-   | rotation | Opus | `__main__.py`, new `rotation.py`, new `tests/test_rotation.py`, `tests/test_sleep.py`, `tests/test_stencil.py` | taking turns (16.6): the change behind the dark screen, the fallback, a Linux test that memory does not grow |
-   | sound | Sonnet | `stage/sound.py`, `audio/voice.py` (additions only), `assets/voice/manifest.toml`, the stage sound tests | recorded calls with the synth cue as fallback, `Cue.gain` honoured for a call, the lullaby streamed with `pygame.mixer.music` |
-
-   Builders do not commit, generate paid assets or use the network. Each one's tests must fail without
-   its change.
-3. **Make the sounds** (the orchestrator, while the builders run), with
-   `OPENROUTER_ENV_FILE=C:/Users/davek/claude-cloud.env COLLAGE_SPEND_CAP=15
-   LILYPAD_ART_SPEND=work/spend-toddler.json`:
-   - 30 calls, two or three takes each, into `work/toddler/calls/`; pick with `hear.py` (the animal is
-     recognised, no speech, no music, scary at most 1, clean); cubs and babies for the lion, the T. rex,
-     the alligator and the bear. Trim to 2.2 s at most with a 150 ms fade-out, mono 24 kHz Vorbis, mean
-     level about -19 dB with peaks under -3 dB (the narrator's clips are mono 24 kHz Vorbis at -17.7 dB
-     mean). They go to `src/lilypad/assets/voice/calls/<friend>.ogg`, each with a `CREDITS.md` row.
-   - One lullaby of about 80 s (music box, slow, C major, ends by itself) from `google/lyria-3-pro-preview`
-     ($0.08 a request, as the party anthems were made) to `src/lilypad/assets/voice/night/lullaby.ogg`,
-     mono Vorbis under 1.5 MB.
-   - Plan on $2 to $4. Move `sfx.py` and `hear.py` into `tools/art/` with tests and README rows.
-4. **Check:** three adversarial checkers (the ladder; taking turns; sound, art and the look of the show
-   in filmed strips at 1920x1080), then a Codex review (`-m` the newest astra slug, after
-   `wait-memory.ps1`). Fix and re-check until a round finds nothing major.
-5. **Docs:** CHANGELOG, CLAUDE.md ("The stage" intro and rules), README config table and test count,
-   PLAN (D49 onward), VERIFY §7d, `tools/art/README.md`, and PR #8's body, which says "Play ends itself".
-6. **Gates on the final tree:** both full suites, both smokes, the classic and legacy oracle compare,
-   the 30-minute soak, the bench, `py -V:Astral/CPython3.11.15 -m compileall`.
-7. **Show Dave:** film `show` and `nap`, send a sheet, start `python -m lilypad --dev` in the
-   background for him (nobody has heard the calls or the mix; he must listen), push to PR #8, report.
-
-## Parked / blocked
-
-- **The `wip(stage)` commit** is settings only (see State). `config.toml` is untouched; its intended
-  text is the patch in step 1.
-- **Tell Dave when it lands:** the parent's goodnight gesture (both Shifts + Enter, 2 s) still starts a
-  bedtime that locks for `rest_minutes`; only a nap is woken by any key. `wind_down_minutes` is off.
-- **The pond's turn keeps its synth calls.** Recorded calls in classic mode are not in this work.
-- **Accepted, not fixed:** the duck and the sheep lift 4 to 7 px clear of the grass at the top of a
-  peekaboo pop; a repeated digit can be silent for 0.3 s; a 3 s freeze during dawn skips dimming steps;
-  two 9 s freezes skip the goodnight line; with `music.party_show` off a name can blip for 80 ms when
-  goodnight lands on its frame.
-- **Ground-Zero** (`registry/projects/project-lily-pad.yaml`) does not mention the stage yet.
-- **PR #4** (`worktree-improvements-and-testing`, August) is still open and is ported feature by
-  feature, never merged.
-- **Still open from the November handover:** the painted letter V keeps its old pattern (a paid
-  one-sheet job; confirm the spend first); the bundled songs' beat maps have no drop markers; with
-  `reward_source = "folder_first"` the Pi plays Dave's own songs at parties before the bundled ones.
+- **The parent's goodnight gesture still locks** (both Shifts + Enter, 2 s) for `rest_minutes`. Only a
+  nap is ended by any key.
+- **During a change-over nobody reads the keyboard.** An exit hold begun in it counts from its end; one
+  begun and released inside it is missed; a goodnight combo pressed in it must be pressed again.
+- **On a digit that wakes the pond,** the hello takes the place of "one". Older than this branch.
+- **A key pressed in the last moment of a bedtime's fade** can ring for about a second in the dark.
+- **From reading only, never seen:** a USB fault on the very frame the keyboard lights go out could
+  leave them lit; `music.tunes = "always"` plays on for the 5 s of dark before the pond's change-over;
+  a duckling picture that decodes but is empty would raise on the first digit.
+- The duck and the sheep lift 4 to 7 px clear of the grass at the top of a peekaboo pop. Small walkers
+  still glide a little on each pose. The classic kit's own `step` pictures keep their flat cut.
+- The pond's turn keeps its synthesised animal cues.
+- **Ground-Zero** (`registry/projects/project-lily-pad.yaml`) does not mention the stage yet; update it
+  when the PR merges or reaches the Pi.
+- **PR #4** (`worktree-improvements-and-testing`, August) is ported feature by feature, never merged.
+- **From the November handover:** the painted letter V keeps its old pattern (a paid one-sheet job;
+  confirm the spend first); the bundled songs' beat maps have no drop markers; with
+  `reward_source = "folder_first"` the Pi plays the parent's own songs before the bundled ones.
 
 ## Environment
 
@@ -129,7 +53,7 @@ builders.** The order after that:
   `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy` and `-p no:cacheprovider`. Linux runs go through
   `wsl -d Debian -- bash -lc 'cd /mnt/c/Github_Repos/project_lily_pad && PYTHONPATH=src ... ~/lp-venv257/bin/python -m pytest ...'`.
 - **Paid generation** goes through `tools/art/orc.py` (OpenRouter, with the ledger and cap in the
-  variables under Next step 3). The ElevenLabs key and the ElevenLabs and Higgsfield connectors bill
+  variables `OPENROUTER_ENV_FILE`, `COLLAGE_SPEND_CAP`, `LILYPAD_ART_SPEND`). The ElevenLabs key and the ElevenLabs and Higgsfield connectors bill
   other accounts that the $15 cap does not see: ask Dave before using them.
 - **Codex:** name the model on every launch; gate on
   `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
@@ -138,7 +62,6 @@ builders.** The order after that:
   `~/.ssh/lilypad_ed25519`, passwordless sudo, Git's `ssh.exe`/`scp.exe`. `tools/pi/find_pi.ps1` finds
   it; `tools/pi/pi_run.ps1` runs scripts (`-Script`, `-Command`), restarts (`-Restart`) and fetches.
 - **Monitor:** ASUS VE276 on DRM `HDMI-A-2`; its ALSA card is card 1.
-- **Nothing is running:** no background job, workflow, worktree or stash is left from this session.
 
 **Deploy recipe**, for when code must reach the Pi. Production rules apply: name the target and scope
 and get Dave's go in that session. Steps marked **(stops app)** take the kiosk down, so the go must
@@ -184,27 +107,3 @@ Settled; a fresh session builds on them.
 - **Lily's pictures are never sent to an outside service** without Dave saying so.
 - From November, still true: `main` is the only official branch; party rule is 8 distinct animals with
   a 120 s gap; deploys never upgrade system packages; the EDID pin fixes boot order.
-
-## Files touched this session
-
-- `src/lilypad/stage/` (new package), `src/lilypad/lighting/stage.py`: the stage.
-- `src/lilypad/config.py`, `config.toml`: `[experience]`, `[stage]`; the parked settings.
-- `src/lilypad/__main__.py`, `src/lilypad/bench.py`: the stage's loop steps and bench scenarios.
-- `src/lilypad/audio/synth.py`: a corrupt `cues.version` rebuilds the cues.
-- `src/lilypad/assets/stage/`, `assets/voice/night/`: the stage kit and the goodnight lines.
-- `tools/art/stage_pack.py`, `stage_eyes.py`, `stage_page.py`, `stage_build.py`, `filmstrip.py`.
-- `tests/stage/`, `tests/tools/test_stage_*.py`: the stage's tests.
-- `CLAUDE.md`, `CHANGELOG.md`, `PLAN.md`, `README.md`, `VERIFY.md`, `tools/art/README.md`.
-- `docs/stage/SPEC.md`, `docs/stage/SPEC-16-idle-ladder.md`, `docs/stage/handover/` (the spike, the two
-  sound scripts, the sheet builder, the `config.toml` patch), `docs/stage/NEXT_SESSION_PROMPT.md`.
-
-## Retro candidates
-
-- A 10-minute play limit that locks the toy shipped as the default without asking Dave. He read it as
-  a fault. A behaviour that makes a toy stop answering needs his yes first.
-- The "Reference Aesthetics" placeholder in his first message was never filled; the references were
-  chosen for him and only reported.
-- The night, party and sleep seam took six review rounds. The idle ladder reopens it, so its state
-  table was written before any brief.
-- The Linux test venv has no PIL or numpy, so the art-tool tests have never run on Linux.
-- Clearing caches by reflection looked safe and broke a kit that is not a cache.

@@ -356,7 +356,7 @@ Tests are in `tests/stage/`.
 pip install -e .[dev]
 python -m lilypad --dev       # windowed dev mode, mock lighting
 python -m lilypad --dev --smoke 6   # automated full-pipeline self-test
-pytest                        # 7314 passed, 6 skipped (~11 min)
+pytest                        # 7726 passed, 7 skipped (~11 min)
 python -m lilypad.bench       # frame times: the stage's busy scene (also party, evening, show);
                               # --mode classic for heavy, party, parade, idle
 ```
