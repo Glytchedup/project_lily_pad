@@ -17,38 +17,41 @@ on the same network.
 - **Tests:** 7799 passed, 7 skipped on Windows; 7689 passed, 16 skipped on Linux (WSL).
 - **Dave played it on the PC** and said "Looks good", dance line included.
 - **Bench on the PC, 1080p, party, p99 frame:** 3.2 ms with five dancers, 2.6 with three, 2.0 with none.
-- **On the Pi:** it runs, but only until the next restart (see Next step). Nobody has judged the sound or the look there.
+- **On the Pi:** installed and running, card locked (see Next step). Nobody has judged the sound or the look there.
 - **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
   (sections 1 to 15), SPEC-16 wins.
 
 ## Next step
 
-**The Pi's card is failing: write a new one, and do not install anything more on this one.**
+**The toy is installed on the Pi's current card and survives a restart. Next: move it to a new card**, which
+Dave is getting. The current one damages some of what is written to it.
 
-What happened on 2026-12-26, with Dave's approval: the card was unlocked, Tailscale and `main` (`0a548ca`)
-were installed, the settings moved to the repo's `config.toml` (`mode = "shuffle"`; the old file is
-`/etc/lilypad/config.toml.71dbbd1`), the 11 beat maps were copied, and the card was locked again. After that
-restart the toy could not start: files written that day read back damaged.
+What happened on 2026-12-26, with Dave's approval:
 
-- Four damaged installed files: pygame's `_camera`, `libFLAC` and `libharfbuzz`, and
-  `lilypad/assets/music/frog_parade.ogg`. Also two git objects in `~/project_lily_pad`, ext4 directory
-  errors (105 counted) and about 750 missing documentation files.
-- Two of Dave's songs on the Pi had damaged ends from August. The venv dates from the August install
-  that damaged nine files (memory note `pi-sd-corruption-install`), so it is the same card.
-- **The toy runs now from a repair held in memory** (pygame reinstalled and the anthem copied while the
-  card is locked). **A restart or power cut loses it, and the toy will not start.** To repeat it:
-  `pwsh -NoProfile -File tools/pi/pi_run.ps1 -Script work/pi/ramfix.sh -Restart` (it needs
-  `/tmp/frog.ogg` and `/tmp/rec.py` on the Pi: see `work/pi/diag.sh` for the checker).
+- Tailscale and `main` (`0a548ca`) were installed, the settings moved to the repo's `config.toml`
+  (`mode = "shuffle"`; the old file is `/etc/lilypad/config.toml.71dbbd1`), and the 11 beat maps copied.
+- After the relock restart the toy could not start: four installed files, some git objects and a few ext4
+  directories read back damaged. The venv dates from the August install that damaged nine files (memory note
+  `pi-sd-corruption-install`), so it looks like the same card.
+- Dave asked for the install on this card anyway. A forced `fsck`, new copies of the damaged files and a
+  reinstall of `git` fixed it. After the relock restart, read from the card: 1727 installed files match
+  their wheel `RECORD`, 684 `.pyc` files load, the songs match the PC's, the filesystem is clean, and the
+  toy started first time.
+- Left on the card: the damaged originals in `/opt/lilypad/.bad` (kept so their blocks are not reused),
+  recovered pieces in `/lost+found`, and about 650 missing documentation and shell-completion files that
+  nothing here needs. `~/project_lily_pad` is now a shallow clone.
+- The Pi's settings from before the repair are in `C:/Project_Data/backups/lilypad-pi-2026-12-26/keep.tgz`.
 
 Then:
 
-1. Dave gets a new microSD (32 GB, A2, SanDisk or Samsung) and tries another power supply: the kernel logs
-   undervoltage again and again while the toy runs, not only at start.
-2. Write the new card on the PC (memory note `pi-headless-flash`), `sudo ./install.sh`, copy `music/`
-   with its beat maps, install Tailscale and sign it in **before** locking the card. Match the songs' names:
-   a beat map must be named exactly like its song.
-3. Before locking, drop the caches, compare the installed files with their wheel `RECORD`, and restart once.
-   A file can look fine until the restart, because it is read from memory.
+1. New microSD (32 GB, A2, SanDisk or Samsung). The kernel also logs undervoltage repeatedly while the toy
+   runs (4.81 V measured), although the supply negotiates 5 A: try another outlet, cable or supply.
+2. Write the new card on the PC (memory note `pi-headless-flash`), `sudo ./install.sh`, copy `music/` with
+   its beat maps, install Tailscale and sign it in **before** locking the card. A beat map must be named
+   exactly like its song.
+3. **After any install on any card, before locking:** `sync`, drop the caches, and compare the installed
+   files with the wheels' `RECORD` (`work/pi/rec.py` on the PC, git-ignored). A damaged file looks fine
+   until then, because it is read from memory.
 4. `VERIFY.md` section 7d with Dave, then the Ground-Zero registry.
 
 Measured on the Pi at 1080p on the monitor, with undervoltage throttling on: party 59.3 fps (p95 17.4 ms,
