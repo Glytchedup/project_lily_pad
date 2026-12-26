@@ -53,6 +53,9 @@ _BUSY_TAPS = ((0.0, "C"), (1.0, "G"), (4.5, "G"), (6.0, _SLAP_KEYS), (7.0, "F9")
 _PARTY_FRIENDS = "CDEFGHIJ"   # met before the party, this far apart
 _MEET_GAP = 0.6
 _PARTY_LEAD = 6.0             # seconds before the party starts; not measured
+#: (seconds into the party, key): flowers over the whole dance line, then the widest friend's solo.
+_PARTY_TAPS = ((8.0, "SPACE"), (8.4, "ENTER"), (12.0, "A"), (13.0, "SPACE"), (13.4, "TAB"),
+               (13.8, "F1"), (14.2, "SPACE"))
 _EVENING_LEAD = 1.0           # the parent's combo comes after this long; not measured
 _SHOW_AFTER = 1.0             # seconds before the idle show starts; not measured
 _STAGGER = 0.2                # further apart than the keys of a palm slap
@@ -242,6 +245,8 @@ def _stage_script(scenario: str, seconds: float, cfg: Config):
     elif scenario == "party":
         for i, key in enumerate(_PARTY_FRIENDS):
             events += _tapped(i * _MEET_GAP, key)
+        for at, key in _PARTY_TAPS:
+            events += _tapped(_PARTY_LEAD + at, key)
         start, end = _PARTY_LEAD, _PARTY_LEAD + seconds
     elif scenario == "show":
         events += _tapped(0.0, "LEFTSHIFT")              # the last touch, and then nobody

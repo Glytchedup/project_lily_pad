@@ -359,6 +359,27 @@ def test_a_letter_and_a_number_toss_none_and_nothing_does_outside_a_party(house)
     assert house.show.petals.tossed == 0
 
 
+def test_a_palm_slap_is_one_thud_and_one_handful(house):
+    """Its first key acts like any key; the rest of the hand adds only the thud."""
+    house.party()
+    house.run(6.0)
+    house.heard.clear()
+    for key in ("SPACE", "ENTER", "F1", "TAB"):
+        house.press(key)
+        house.run(0.02)
+    house.run(0.5)
+    assert [c.kind for c in house.heard].count("thud") == 1
+    assert house.show.petals.tossed == petals.TOSS
+
+
+def test_the_idle_show_never_joins_the_dance(house):
+    """A party can outlast ``attract_minutes`` with nobody at the keys."""
+    house.party()
+    house.engine.last_action_time = house.now - 3600.0
+    house.run(5.0)
+    assert house.line.names and not house.engine.idle_show.bounds(house.now)
+
+
 def test_hammering_a_key_fills_the_air_only_so_far(house):
     house.party()
     for _ in range(40):
