@@ -28,8 +28,9 @@ An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic un
 
 ## Parked / accepted
 
-- **Dave's own songs have no beat maps**, so the party dances at a steady 120 beats a minute to them.
-  `python tools/art/beatmap.py music` writes the maps into his git-ignored folder: his call.
+- **Dave's 11 songs have beat maps on this PC only** (`music/*.beats.json`, git-ignored): copy them to
+  the Pi with the songs. `tools/art/beatmap.py`'s own tempo guess was off for some, so pass `--bpm`,
+  and set `PYTHONIOENCODING=utf-8` for file names with special characters.
 - **The parent's goodnight gesture still locks** (both Shifts + Enter, 2 s) for `rest_minutes`. Only a
   nap is ended by any key.
 - **During a change-over nobody reads the keyboard.** An exit hold begun in it counts from its end; one
