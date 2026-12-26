@@ -1,4 +1,4 @@
-"""The bear and the lion sleep with both eyes shut: the far lid is painted by ``stage_eyes``."""
+"""``stage_eyes``: the far lids of the bear, the lion and the alligator, and the gap between the lion's front legs."""
 
 import os
 import sys
@@ -22,8 +22,12 @@ import stage_pack  # noqa: E402
 
 STAGE = Path(os.environ.get("LILYPAD_STAGE_KIT", REPO / "src/lilypad/assets/stage"))
 MASTERS = REPO / "work/stage2/spliced"
-FAR_EYE = {"bear": (672, 184, 706, 232), "lion": (654, 203, 690, 258)}    # the open far eye in idle.webp
+FAR_EYE = {"alligator": (755, 64, 800, 122), "bear": (672, 184, 706, 232),
+           "lion": (654, 203, 690, 258)}                                  # the open far eye in idle.webp
 FRIENDS = sorted(FAR_EYE)
+ROUND_EYED = ["bear", "lion"]              # their blink master left the far eye wide open; the alligator's did not
+GAP = (505, 525, 537, 613)                 # between the lion's front legs
+POSES = ("idle", "blink", "step")
 
 
 def frame(name, pose):
@@ -42,7 +46,20 @@ def open_eyed(name):
     return image
 
 
-@pytest.mark.parametrize("name", FRIENDS)
+def source_for(name):
+    """What a coat of paint is tried on. The alligator's lid is narrower than its open eye, so it takes the blink."""
+    return open_eyed(name) if name in ROUND_EYED else frame(name, "blink")
+
+
+def brightest_grey(image, box):
+    return int(np.asarray(image.crop(box))[..., :3].min(axis=2).max())
+
+
+def dark(image, box):
+    return np.asarray(image.crop(box))[..., :3].sum(axis=2) < 140
+
+
+@pytest.mark.parametrize("name", ROUND_EYED)
 def test_the_shipped_blink_shows_no_open_far_eye(name):
     assert eye_whites(frame(name, "idle"), FAR_EYE[name]) > 60          # the box is on the eye
     blink = frame(name, "blink").crop(FAR_EYE[name])
@@ -55,6 +72,14 @@ def test_the_shipped_blink_shows_no_open_far_eye(name):
     assert len(inside) == 1, count                                      # the head's outline clips the right edge
     rows, columns = inside[0]
     assert columns.stop - columns.start >= 20 and rows.stop - rows.start <= 16
+
+
+def test_the_alligators_far_eye_is_one_wide_lid_with_no_speck_under_it():
+    assert eye_whites(frame("alligator", "idle"), FAR_EYE["alligator"]) > 30   # the box is on the eye
+    blink = frame("alligator", "blink")
+    assert brightest_grey(blink, (772, 106, 794, 121)) < 180             # no speck of light under the lid
+    assert not dark(blink, (772, 107, 790, 112)).any()                   # the lid does not hook down to the ridge
+    assert dark(blink, (767, 91, 790, 106)).any(axis=0).all()            # and it runs the width of the eye
 
 
 @pytest.mark.parametrize("name", FRIENDS)
@@ -73,7 +98,7 @@ def test_the_blink_differs_from_idle_in_two_separate_eyes(name):
 
 @pytest.mark.parametrize("name", FRIENDS)
 def test_painting_twice_gives_the_same_bytes(name):
-    source = open_eyed(name)
+    source = source_for(name)
     before = source.tobytes()
     first, second = (stage_eyes.shut_far_eye(name, source) for _ in range(2))
     assert source.tobytes() == before != first.tobytes()
@@ -83,7 +108,7 @@ def test_painting_twice_gives_the_same_bytes(name):
 
 @pytest.mark.parametrize("name", FRIENDS)
 def test_only_the_far_eye_is_painted(name):
-    source = open_eyed(name)
+    source = source_for(name)
     a, b = np.asarray(source), np.asarray(stage_eyes.shut_far_eye(name, source))
     assert np.array_equal(a[..., 3], b[..., 3])
     rows, columns = np.nonzero((a != b).any(axis=2))
@@ -111,11 +136,67 @@ def test_other_friends_are_left_alone_and_a_new_size_is_refused():
 
 
 def test_the_credits_say_who_painted_the_lid_after_a_repack():
-    files = ["bear/idle.webp", "bear/blink.webp", "fox/blink.webp", "lion/blink.webp"]
-    rows = stage_pack.credit_rows(files).splitlines()[-4:]
-    assert ["stage_eyes.py" in row for row in rows] == [False, True, False, True]
+    files = ["alligator/blink.webp", "bear/idle.webp", "bear/blink.webp", "fox/blink.webp",
+             "lion/idle.webp", "lion/blink.webp", "lion/step.webp"]
+    rows = stage_pack.credit_rows(files).splitlines()[-len(files):]
+    assert ["far eyelid" in row for row in rows] == [True, False, True, False, False, True, False]
+    assert ["gap between the legs" in row for row in rows] == [False, False, False, False, True, True, False]
     shipped = (STAGE / "CREDITS.md").read_text(encoding="utf-8").splitlines()
     assert all(row in shipped for row in rows)
+
+
+@pytest.mark.parametrize("pose", POSES)
+def test_no_white_shows_between_the_lions_front_legs(pose):
+    pixels = np.asarray(frame("lion", pose).crop(GAP)).astype(int)
+    opaque_white = (pixels[..., 3] > 100) & (pixels[..., :3].min(axis=2) > 190)
+    assert not opaque_white.any()
+
+
+@pytest.mark.parametrize("pose", ("idle", "blink"))
+def test_the_gap_is_see_through_and_its_dark_line_is_whole(pose):
+    alpha = np.asarray(frame("lion", pose).crop(GAP))[..., 3]
+    labels, count = ndimage.label(alpha < 10)
+    assert count == 1
+    hole = labels == 1
+    assert hole.sum() > 600
+    assert not (hole[0].any() or hole[-1].any() or hole[:, 0].any() or hole[:, -1].any())   # closed all round
+    near = [ndimage.binary_dilation(hole, np.ones((3, 3)), n) for n in (2, 4)]
+    ring = near[1] & ~near[0]                                             # past the soft edge: the line itself
+    assert alpha[ring].min() > 240
+
+
+def gapped():
+    """A lion-sized frame: a dark block with a white hole in it, one column of the hole's edge half white."""
+    size, line = stage_eyes.GAPS["lion"].size, stage_eyes.GAPS["lion"].line
+    image = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((500, 520, 540, 620), fill=(*line, 255))
+    draw.rectangle((515, 540, 525, 590), fill=(255, 255, 255, 255))
+    half = tuple((c + 255) // 2 for c in line)
+    draw.line((514, 540, 514, 590), fill=(*half, 255))
+    return image
+
+
+def test_a_gap_is_cleared_with_a_soft_edge_the_same_way_every_time():
+    source = gapped()
+    before = source.tobytes()
+    first, second = (stage_eyes.clear_gap("lion", source) for _ in range(2))
+    assert source.tobytes() == before
+    assert first.tobytes() == second.tobytes() == stage_eyes.clear_gap("lion", first).tobytes()
+    assert first.getpixel((520, 560))[3] == 0
+    assert 100 < first.getpixel((514, 560))[3] < 155                      # half white: half see-through
+    assert first.getpixel((513, 560)) == source.getpixel((513, 560))      # the line itself is untouched
+    a, b = np.asarray(source), np.asarray(first)
+    rows, columns = np.nonzero((a != b).any(axis=2))
+    assert (columns.min(), rows.min(), columns.max(), rows.max()) == (514, 540, 525, 590)
+
+
+def test_a_frame_without_the_gap_is_left_alone_and_a_new_size_is_refused():
+    image = Image.new("RGBA", stage_eyes.GAPS["lion"].size)
+    assert stage_eyes.clear_gap("lion", image) is image
+    assert stage_eyes.clear_gap("fox", image) is image
+    with pytest.raises(ValueError, match="measure it again"):
+        stage_eyes.clear_gap("lion", Image.new("RGBA", (10, 10)))
 
 
 @pytest.mark.skipif(not MASTERS.is_dir(), reason="the registered masters are not in the repo")
@@ -125,9 +206,13 @@ def test_the_pack_writes_the_shipped_frame_every_time(name, tmp_path):
     written = []
     for run in ("a", "b"):
         stage_pack.pack_one(name, painted, MASTERS, tmp_path / run)
-        written.append([(tmp_path / run / name / f"{pose}.webp").read_bytes() for pose in ("idle", "blink", "step")])
+        written.append([(tmp_path / run / name / f"{pose}.webp").read_bytes() for pose in POSES])
     assert written[0] == written[1]
-    with Image.open(tmp_path / "a" / name / "blink.webp") as image:
-        packed = np.asarray(image.convert("RGBA")).astype(int)
-    # Pixels, not bytes: another libwebp may write other bytes for the same picture.
-    assert np.abs(packed - np.asarray(frame(name, "blink"))).max() <= 8
+    for pose in POSES:
+        with Image.open(tmp_path / "a" / name / f"{pose}.webp") as image:
+            packed = np.asarray(image.convert("RGBA")).astype(int)
+        shipped = np.asarray(frame(name, pose)).astype(int)
+        # Pixels, not bytes: another libwebp may write other bytes for the same picture.
+        seen = shipped[..., 3] > 0                                       # colour under nothing is not a picture
+        assert np.abs(packed - shipped)[seen].max() <= 8
+        assert np.abs(packed - shipped)[..., 3].max() <= 8

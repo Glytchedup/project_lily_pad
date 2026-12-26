@@ -10,7 +10,8 @@ kept). Each box below bounds
 the whole canvas, margins included, and no master is upscaled. Rerunning writes the same bytes.
 
 A creature repainted after the masters were saved (``REPAINTED``) is first rebuilt from its pose sheet with
-``stage_build``, in a temporary directory. ``stage_eyes`` shuts the far eye where the painted blink left it open.
+``stage_build``, in a temporary directory. ``stage_eyes`` shuts the far eye where the painted blink left it open and
+opens the gap the background removal missed.
 """
 
 import argparse
@@ -64,7 +65,7 @@ def pack_one(name, painted, masters, root):
     def canvas(*args, **kwargs):
         frames = margin_canvas(*args, **kwargs)
         frames[1] = stage_eyes.shut_far_eye(name, frames[1])
-        return frames
+        return [stage_eyes.clear_gap(name, frame) for frame in frames]
 
     pack.scale_canvas, splice.register = canvas, sb._register
     sb.FALLBACK["offset"] = sb.base_offset if gait in ("walk", "pip") else sb.centroid_offset
@@ -80,10 +81,12 @@ def credit_rows(files, current=""):
     lines = (PAINTED / "CREDITS.md").read_text(encoding="utf-8").splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith("| `"))
     rows = {line.split("`")[1]: line for line in lines[first:] if line.startswith("| `")}
-    for name in stage_eyes.FAR_EYES:
-        file = f"{name}/blink.webp"
+    notes = [(f"{name}/blink.webp", "far eyelid painted") for name in stage_eyes.FAR_EYES]
+    notes += [(f"{name}/{pose}.webp", "gap between the legs cleared")
+              for name, gap in stage_eyes.GAPS.items() for pose in gap.poses]
+    for file, note in notes:
         if file in rows:
-            rows[file] = rows[file].removesuffix(" |") + "; far eyelid painted by `tools/art/stage_eyes.py` |"
+            rows[file] = rows[file].removesuffix(" |") + f"; {note} by `tools/art/stage_eyes.py` |"
     head = ["# Stage art credits", "", *lines[first - 2:first]]
     others = [line for line in current.splitlines() if line.startswith("| `") and line.split("`")[1] not in files]
     return "\n".join(head + [rows[file] for file in files] + others) + "\n"

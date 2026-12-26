@@ -1,19 +1,25 @@
-"""Shut the far eye in the stage kit's blink frames of the bear and the lion.
+"""Touch up the stage kit's frames: shut a far eye in a blink, open a gap the background removal missed.
 
-The painted sheets shut only the near eye of these two, which reads as a wink when the stage holds the frame.
-``stage_pack.py`` calls ``shut_far_eye`` on the packed blink frame before it is encoded; there is nothing to run here.
-Each ``FAR_EYES`` row is in pixels of that packed frame, so it holds for the size it names and no other.
+The painted sheets shut only the near eye of the bear and the lion, which reads as a wink when the stage holds the
+frame, and leave the alligator's far lid cramped around a speck of light. They also leave the lion an opaque white
+sliver between the front legs. ``stage_pack.py`` calls ``shut_far_eye`` on the packed blink frame and ``clear_gap``
+on every packed frame before it is encoded; there is nothing to run here.
+Each ``FAR_EYES`` and ``GAPS`` row is in pixels of those packed frames, so it holds for the size it names and no other.
 
 The eye is filled with fur that runs in smoothly from the fur around it, then the face's own dark line is
 drawn again where the eye covered it, and last the lid: a tapered arc in the colour of the near lid.
-Only pixels inside the outline change, never alpha, and nothing is random: a second coat gives the same picture.
+For an eye, only pixels inside the outline change, never alpha.
+
+A gap is made see-through. Its soft edge is unmixed from the white: a pixel part way between white and the dark line
+becomes the line's colour, that much less opaque, so the line keeps its width. Nothing is random, and a second coat
+gives the same picture.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy import sparse
+from scipy import ndimage, sparse
 from scipy.sparse.linalg import spsolve
 
 SCALE = 8                    # strokes and outlines are drawn this much larger, then averaged down
@@ -60,7 +66,58 @@ FAR_EYES = {
             Stroke(((658.5, 240, 2.0), (663, 234.4, 5.8), (669.8, 231.2, 7.0), (678.5, 233.8, 6.0), (686.5, 242, 2.0)),
                    (68, 20, 30)),
         )),
+    "alligator": FarEye(
+        size=(1040, 527),
+        outline=((763, 108.5), (762.5, 103), (767, 97), (773, 93), (780, 91.5), (788, 93), (791.5, 101), (793, 107),
+                 (793.5, 113), (793.5, 120.5), (787, 121.5), (780, 119.5), (773, 116.5), (768, 112.5)),
+        fur=(128, 122, 92), reach=30,
+        strokes=(
+            # The head's rim and the ridge under the eye, where the old lid lay over them.
+            Stroke(((787.5, 94, 2.0), (791.5, 101, 3.0), (794, 109, 3.4), (795, 116, 3.4), (795, 122, 3.0)),
+                   (74, 52, 61)),
+            Stroke(((768, 112.5, 2.0), (775, 117.5, 4.0), (783, 121, 4.5), (795, 123, 4.0)), (52, 31, 41)),
+            Stroke(((764.5, 105.5, 1.8), (770, 99.5, 4.8), (778.5, 96, 6.2), (786, 97.5, 5.8), (792.5, 103, 3.4)),
+                   (45, 25, 33)),
+        )),
 }
+
+
+@dataclass(frozen=True)
+class Gap:
+    size: tuple              # the packed frame's size
+    box: tuple               # holds the gap and nothing else that is near white
+    line: tuple              # the colour of the dark line around it
+    poses: tuple             # the frames that have it, for the credits
+
+
+GAPS = {
+    "lion": Gap(size=(786, 700), box=(505, 525, 537, 613), line=(90, 44, 56), poses=("idle", "blink")),
+}
+WHITE = 225                  # every channel above this is the background showing
+EDGE = 2                     # pixels round the gap that hold some of its white
+
+
+def clear_gap(name, frame):
+    """``frame`` with its missed background made see-through; the same image where there is none."""
+    gap = GAPS.get(name)
+    if gap is None:
+        return frame
+    if frame.size != gap.size:
+        raise ValueError(f"{name}'s gap is placed on a {gap.size} frame, not {frame.size}: measure it again")
+    pixels = np.array(frame)
+    left, top, right, bottom = gap.box
+    part = pixels[top:bottom, left:right]
+    white = (part[..., 3] > 200) & (part[..., :3].min(axis=2) > WHITE)
+    if not white.any():
+        return frame
+    line = np.array(gap.line, dtype=float)
+    span = np.median(part[white, :3], axis=0) - line
+    share = np.clip((part[..., :3] - line) @ span / (span @ span), 0, 1)       # how much of a pixel is white
+    edge = ndimage.binary_dilation(white, np.ones((3, 3)), EDGE) & ~white & (share > 0.08)
+    part[edge, 3] = np.rint(part[edge, 3] * (1 - share[edge])).astype(np.uint8)
+    part[white, 3] = 0
+    part[white | edge, :3] = gap.line                                          # no pale fringe when it is scaled
+    return Image.fromarray(pixels, "RGBA")
 
 
 def _fill(rgb, hole, fur, reach):
