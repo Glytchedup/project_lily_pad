@@ -288,7 +288,10 @@ Rules that are easy to break:
 - **The audio asks the stage at the moment it needs to know**, through hooks `runtime.connect` sets:
   `party_gate` (`open`, `held`, `evening`; only `evening` empties the count), so a party sees this
   frame's sleep and dusk, and `new_days`, whose change empties it too (every new day goes through
-  `Night._new_day`). The stage asks back `party_cut_short`, to say no closing line.
+  `Night._new_day`). The stage asks back `party_cut_short`, to say no closing line, and
+  `party_opening`, to bring nobody new for a party about to be called off.
+- **A sound that cannot be loaded or asked is silence, never a raise.** `StageAudio` guards `_get`,
+  `_clip`, the voices' channels and clip lengths: one file corrupted on the card must not stop the toy.
 - **A friend whose picture ends in a straight cut needs a `cast.FITS` row** that keeps the cut
   behind the bank at the top of the peekaboo pop (`tests/stage/test_look.py` checks C, D, P, S).
 - **Time and chance come only from `now`, `dt` and the engine's seeded `rng`.**
