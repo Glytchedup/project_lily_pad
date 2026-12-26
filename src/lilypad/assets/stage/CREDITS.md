@@ -10,14 +10,14 @@
 | `bear/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `brachiosaurus/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `brachiosaurus/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `brachiosaurus/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `brachiosaurus/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `cow/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `cow/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `duck/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `duck/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `elephant/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `elephant/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `elephant/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `elephant/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `fox/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `fox/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `fox/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
@@ -26,7 +26,7 @@
 | `giraffe/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `horse/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `horse/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `horse/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `horse/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `iguana/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `iguana/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `iguana/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
@@ -37,7 +37,7 @@
 | `koala/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `lion/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; gap between the legs cleared by `tools/art/stage_eyes.py` |
 | `lion/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; far eyelid painted by `tools/art/stage_eyes.py`; gap between the legs cleared by `tools/art/stage_eyes.py` |
-| `lion/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `lion/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `monkey/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `monkey/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `monkey/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
@@ -61,16 +61,16 @@
 | `sheep/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `stegosaurus/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `stegosaurus/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `stegosaurus/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `stegosaurus/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `trex/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `trex/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `trex/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `triceratops/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `triceratops/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `triceratops/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `triceratops/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `unicorn/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `unicorn/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `unicorn/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `unicorn/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `velociraptor/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `velociraptor/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `velociraptor/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
@@ -80,10 +80,10 @@
 | `xrayfish/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `yak/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `yak/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `yak/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `yak/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `zebra/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `zebra/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
-| `zebra/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
+| `zebra/step.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters; tail made whole by `tools/art/stage_eyes.py` |
 | `pip/idle.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `pip/blink.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |
 | `pip/cheer.webp` | google/gemini-3-pro-image | 2026-11-25 | A | unknown | AI-generated original; no reference to existing characters |

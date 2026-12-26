@@ -1,4 +1,5 @@
-"""``stage_eyes``: the far lids of the bear, the lion and the alligator, and the gap between the lion's front legs."""
+"""``stage_eyes``: the far lids of the bear, the lion and the alligator, the gap between the lion's front legs,
+and the steps whose swung-out tail the splice had cut."""
 
 import os
 import sys
@@ -199,8 +200,62 @@ def test_a_frame_without_the_gap_is_left_alone_and_a_new_size_is_refused():
         stage_eyes.clear_gap("lion", Image.new("RGBA", (10, 10)))
 
 
+#: The longest run of columns, left of the middle, that may start dead level two rows above the splice:
+#: a tail cut through is a long one. A smooth back or belly gives a few.
+LEVEL_CUT = {"brachiosaurus": 22, "elephant": 12, "horse": 4, "lion": 20, "triceratops": 15,
+             "unicorn": 6, "yak": 10, "zebra": 13}
+
+
+@pytest.mark.parametrize("name", sorted(LEVEL_CUT))
+def test_no_step_ends_a_tail_in_a_level_cut(name):
+    ink = np.asarray(frame(name, "idle"))[..., 3] > 127
+    rows = np.flatnonzero(ink.any(axis=1))
+    seam = rows[0] + round(0.55 * (rows[-1] + 1 - rows[0]))           # where stage_build joined the two
+    alpha = np.asarray(frame(name, "step"))[..., 3].astype(int)
+    half = alpha.shape[1] // 2
+    starts = (alpha[seam + 7, :half] > 200) & (alpha[seam - 11, :half] < 40)
+    labels, count = ndimage.label(starts)
+    longest = max(np.bincount(labels)[1:], default=0) if count else 0
+    assert longest <= LEVEL_CUT[name]
+
+
+def test_the_stegosauruss_step_has_the_tip_of_its_tail():
+    """Its tail swings up across the splice: cut there, the tip and its spikes are all but gone."""
+    tip = np.asarray(frame("stegosaurus", "step"))[330:350, 70:110, 3]
+    assert (tip > 200).mean() > 0.5
+
+
+def test_mending_takes_what_is_behind_the_cut_from_the_panel(monkeypatch):
+    monkeypatch.setitem(stage_eyes.MEND, "toy", stage_eyes.Mend((200, 100), (-2, 0), 80))
+    step = Image.new("RGBA", (200, 100))
+    draw = ImageDraw.Draw(step)
+    draw.rectangle((10, 50, 180, 90), fill=(200, 0, 0, 255))              # the tail, cut through at row 50
+    draw.rectangle((150, 10, 180, 49), fill=(200, 0, 0, 255))             # the head
+    panel = Image.new("RGBA", (202, 100))
+    draw = ImageDraw.Draw(panel)
+    draw.rectangle((12, 30, 182, 90), fill=(0, 0, 200, 255))              # the whole tail, two columns right
+    draw.rectangle((0, 5, 5, 9), fill=(0, 0, 200, 255))                   # ink outside the step's own box
+    before = step.tobytes()
+    first, second = (stage_eyes.mend_step("toy", step, panel) for _ in range(2))
+    assert step.tobytes() == before
+    assert first.tobytes() == second.tobytes()
+    assert first.getpixel((30, 35)) == (0, 0, 200, 255)                   # the tail is whole again
+    assert first.getpixel((30, 70)) == (0, 0, 200, 255)
+    assert first.getpixel((150, 70)) == (200, 0, 0, 255)
+    assert first.getpixel((130, 35))[3] == 0
+    assert first.getchannel("A").getbbox() == step.getchannel("A").getbbox()
+    with pytest.raises(ValueError, match="measure it again"):
+        stage_eyes.mend_step("toy", Image.new("RGBA", (10, 10)), panel)
+
+
+def test_the_credits_say_whose_tail_was_mended():
+    files = ["lion/idle.webp", "lion/step.webp", "fox/step.webp"]
+    rows = stage_pack.credit_rows(files).splitlines()[-len(files):]
+    assert ["tail made whole" in row for row in rows] == [False, True, False]
+
+
 @pytest.mark.skipif(not MASTERS.is_dir(), reason="the registered masters are not in the repo")
-@pytest.mark.parametrize("name", FRIENDS)
+@pytest.mark.parametrize("name", sorted({*FRIENDS, *stage_eyes.MEND}))
 def test_the_pack_writes_the_shipped_frame_every_time(name, tmp_path):
     painted = tomllib.loads((stage_pack.PAINTED / "manifest.toml").read_text(encoding="utf-8"))["animals"][name]
     written = []

@@ -1,5 +1,8 @@
 """How the page looks: nothing floats, no patch shows, daisies clear the words, light in steps."""
 
+import logging
+import shutil
+import tomllib
 from pathlib import Path
 
 import pygame
@@ -10,6 +13,7 @@ from lilypad.stage.art import StageArt
 from lilypad.stage.daisies import OPEN_SECONDS, Daisies
 from lilypad.stage.friend import PEEK_OVERSHOOT
 from lilypad.stage.layout import Layout
+from lilypad.stage.night import FIGURE_LEVELS
 from lilypad.stage.party import SWAY
 
 from .test_night import STEP, Room
@@ -230,3 +234,219 @@ def test_the_figures_dim_and_brighten_a_level_at_a_time(light):
     for seen, way in ((down, LEVELS), (up, LEVELS[::-1])):
         assert [v for i, v in enumerate(seen) if i == 0 or v != seen[i - 1]] == list(way)
         assert max(abs(a - b) for a, b in zip(seen, seen[1:])) <= 0.0501
+
+
+# -------------------------------------------------- the small friends of the idle show
+
+WALKERS_AND_HOPPERS_WITH_NO_HEAD_SHIFT = ("monkey", "rabbit", "trex", "velociraptor")
+FLYERS = ("owl", "pterodactyl", "quail")
+
+
+def _stepping():
+    """The friends whose stage frames include a ``step`` picture."""
+    rows = tomllib.loads((ROOT / "stage" / "manifest.toml").read_text(encoding="utf-8"))["animals"]
+    return {name for name, row in rows.items() if "step" in row["frames"]}
+
+
+def _bottom(image):
+    return image.get_bounding_rect().bottom
+
+
+def test_every_friend_with_a_step_picture_has_both_small_ones_and_nobody_else(art):
+    assert art.small_names == _stepping()
+    assert len(art.small_names) == 22
+    for name in cast.FRIENDS:
+        pictures = [art.small(name, pose) for pose in ("idle", "step")]
+        if name not in art.small_names:
+            assert pictures == [None, None], name
+            continue
+        idle, step = pictures
+        assert idle.get_size() == step.get_size(), name
+        ink = idle.get_bounding_rect().union(step.get_bounding_rect())
+        assert ink == idle.get_rect(), name                       # trimmed: the bottom row is the feet
+    assert art.small("nobody", "idle") is None and art.small("fox", "blink") is None
+
+
+def test_the_small_friends_stand_in_proportion_and_stay_small(art):
+    h = art.layout.h
+    tall = {name: art.small(name, "idle").get_bounding_rect().h / h for name in art.small_names}
+    assert min(tall.values()) >= 0.13 and max(tall.values()) <= 0.33, tall
+    for long_neck in ("giraffe", "brachiosaurus"):
+        assert min(tall[long_neck] / tall["rabbit"], tall[long_neck] / tall["quail"]) > 1.7
+    for name, height in tall.items():                             # the hero stays the biggest thing
+        assert height < 0.7 * art.heroes[name].image.get_height() / h, name
+
+
+def test_a_step_keeps_a_friend_on_its_feet(art):
+    """Standing, the feet are on the bottom row. A step never reaches below them, and a walker's
+    step stands on the same ground; a leap may leave it."""
+    near = max(2, art.layout.px(0.006))
+    for name in art.small_names - set(FLYERS):
+        idle, step = art.small(name, "idle"), art.small(name, "step")
+        assert idle.get_height() - _bottom(idle) <= near, name
+        assert _bottom(step) <= _bottom(idle) + near, name
+        if name not in WALKERS_AND_HOPPERS_WITH_NO_HEAD_SHIFT:
+            assert _bottom(idle) - _bottom(step) <= near, name
+    assert _bottom(art.small("rabbit", "idle")) - _bottom(art.small("rabbit", "step")) > near
+
+
+def _flat(image, size=None):
+    out = pygame.Surface(image.get_size(), 0, 32)
+    out.fill(CLEAR)
+    out.blit(image, (0, 0))
+    return out if size is None else pygame.transform.smoothscale(out, size)
+
+
+def _alike(a, b):
+    """How many pixels of two same-sized opaque pictures are close in colour."""
+    return pygame.mask.from_threshold(a, (0, 0, 0), (40, 40, 40, 255), b).count()
+
+
+def test_the_two_poses_are_registered_on_the_head():
+    """Swapped in place, the body does not jump: a window on the eye finds itself in the step
+    picture where it was. A bear's head dips as it walks, so only sideways for her; the leaping
+    friends change their whole pose."""
+    art = StageArt(Layout((1280, 720)), root=ROOT, lily=False)
+    rows = tomllib.loads((ROOT / "stage" / "manifest.toml").read_text(encoding="utf-8"))["animals"]
+    reach, half = 24, 18
+    for name in sorted(art.small_names - set(WALKERS_AND_HOPPERS_WITH_NO_HEAD_SHIFT)):
+        idle, step = _flat(art.small(name, "idle")), _flat(art.small(name, "step"))
+        canvas = pygame.image.load(str(ROOT / "stage" / rows[name]["frames"]["idle"]))
+        source = canvas.get_bounding_rect()
+        ink = art.small(name, "idle").get_bounding_rect()
+        eye_x, eye_y = rows[name]["eye_at"]
+        at = (ink.x + (eye_x * canvas.get_width() - source.x) * ink.h / source.h,
+              ink.y + (eye_y * canvas.get_height() - source.y) * ink.h / source.h)
+        window = pygame.Rect(0, 0, 2 * half, 2 * half)
+        window.center = round(at[0]), round(at[1])
+        window = window.clip(idle.get_rect())
+        eye = idle.subsurface(window)
+        found = max((_alike(step.subsurface(window.move(dx, dy)), eye), -abs(dx) - abs(dy), dx, dy)
+                    for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)
+                    if step.get_rect().contains(window.move(dx, dy)))
+        dx, dy = found[2:]
+        assert abs(dx) <= 3, (name, dx, dy)
+        assert abs(dy) <= (16 if name == "bear" else 3), (name, dx, dy)
+
+
+def test_the_small_friends_face_the_way_their_heroes_do(art):
+    for name in art.small_names:
+        small = art.small(name, "idle")
+        small = small.subsurface(small.get_bounding_rect())
+        size = small.get_size()
+        hero = art.heroes[name].image
+        hero = hero.subsurface(hero.get_bounding_rect())
+        ahead = _alike(_flat(small), _flat(hero, size))
+        behind = _alike(_flat(small), _flat(pygame.transform.flip(hero, True, False), size))
+        assert ahead > 1.15 * behind, (name, ahead, behind)
+
+
+def test_the_small_pictures_keep_within_their_memory():
+    art = StageArt(Layout((1920, 1080)), root=ROOT, lily=False)
+    held = sum(4 * art.small(name, pose).get_width() * art.small(name, pose).get_height()
+               for name in art.small_names for pose in ("idle", "step"))
+    assert art.held()["small"] == held <= 14_000_000
+
+
+def test_dimmed_copies_of_a_busy_page_are_not_made_twice():
+    """Two crossers in both poses, a peeker, the companions, their pads and a row of daisies, at
+    each level the night dims to: what was asked for in one frame is still held in the next."""
+    art = StageArt(Layout((1920, 1080)), root=ROOT)
+    crossers = sorted(art.small_names, key=lambda n: -art.small(n, "idle").get_width())[:2]
+    peeker = max(art.heroes.values(), key=lambda hero: hero.image.get_width())
+    page = [art.small(name, pose) for name in crossers for pose in ("idle", "step")]
+    page += [peeker.image, *(patch for _, patch in peeker.shut), art.pad.image]
+    page += [sprite.image for sprite in (*art.lily.values(), *art.pip.values())]
+    page += [steps[-1].image for steps in art.daisies]
+    for level in FIGURE_LEVELS[1:]:
+        first = [art.tone(image, level) for image in page]
+        assert all(a is b for a, b in zip(first, (art.tone(image, level) for image in page))), level
+
+
+# ------------------------------------------------------ a small picture that cannot be had
+
+@pytest.fixture
+def kits(tmp_path):
+    for name in ("stage", "painted", "fonts"):
+        shutil.copytree(ROOT / name, tmp_path / name)
+    return tmp_path
+
+
+def _edit(kits, old, new):
+    manifest = kits / "stage" / "manifest.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert old in text
+    manifest.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def _missing(kits):
+    (kits / "stage" / "fox" / "step.webp").unlink()
+
+
+def _garbage(kits):
+    (kits / "stage" / "fox" / "step.webp").write_bytes(b"not a picture")
+
+
+def _empty(kits):
+    size = pygame.image.load(str(kits / "stage" / "fox" / "idle.webp")).get_size()
+    pygame.image.save(pygame.Surface(size, pygame.SRCALPHA), str(kits / "stage" / "fox" / "step.png"))
+    _edit(kits, 'step = "fox/step.webp"', 'step = "fox/step.png"')
+
+
+def _other_canvas(kits):
+    _edit(kits, 'step = "fox/step.webp"', 'step = "koala/step.webp"')
+
+
+def _outside(kits):
+    _edit(kits, 'step = "fox/step.webp"', 'step = "../painted/fox/step.webp"')
+
+
+@pytest.mark.parametrize("spoil", [_missing, _garbage, _empty, _other_canvas, _outside])
+def test_a_broken_step_picture_costs_only_that_friend_its_small_one(kits, caplog, spoil):
+    spoil(kits)
+    with caplog.at_level(logging.WARNING, "lilypad.stage.art"):
+        art = StageArt(Layout((640, 360)), root=kits, lily=False)
+    assert art.small("fox", "idle") is None and art.small("fox", "step") is None
+    assert art.small_names == _stepping() - {"fox"}
+    assert art.heroes["fox"].image.get_width() > 0
+    assert sum("No small fox" in record.getMessage() for record in caplog.records) == 1
+
+
+@pytest.mark.parametrize("spoil", [lambda kits: shutil.rmtree(kits / "stage"),
+                                   lambda kits: (kits / "stage" / "manifest.toml").unlink()],
+                         ids=["no kit", "no manifest"])
+def test_without_the_stage_kit_there_are_no_small_friends(kits, spoil):
+    spoil(kits)
+    art = StageArt(Layout((640, 360)), root=kits, lily=False)
+    assert art.small_names == frozenset() and art.small("fox", "idle") is None
+    assert art.held()["small"] == 0
+
+
+@pytest.mark.parametrize("name", ["fox", "owl"])          # the owl's step is shifted as well
+def test_a_kit_painted_facing_left_is_turned_to_face_right(kits, name):
+    plain = StageArt(Layout((640, 360)), root=kits, lily=False)
+    manifest = kits / "stage" / "manifest.toml"
+    before, table, after = manifest.read_text(encoding="utf-8").partition(f"[animals.{name}]")
+    assert table and "faces_left = false" in after
+    manifest.write_text(before + table + after.replace("faces_left = false", "faces_left = true", 1),
+                        encoding="utf-8")
+    turned = StageArt(Layout((640, 360)), root=kits, lily=False)
+    size = plain.small(name, "idle").get_size()
+    # Mirrored as a pair: each pose, turned back, is the picture the kit gives facing right.
+    assert abs(turned.small(name, "idle").get_width() - size[0]) <= 1
+    for pose in ("idle", "step"):
+        back = _flat(pygame.transform.flip(turned.small(name, pose), True, False), size)
+        right = _flat(plain.small(name, pose))
+        assert _alike(back, right) > 0.93 * size[0] * size[1], pose
+        assert _alike(_flat(turned.small(name, pose), size), right) < _alike(back, right), pose
+
+
+@pytest.mark.parametrize("name, stretch", [("monkey", 0.03), ("rabbit", 0.10), ("trex", 0.09),
+                                           ("velociraptor", 0.03)])
+def test_a_leap_does_not_throw_the_head_forward(name, stretch):
+    """A leaping step is a whole new pose, painted further forward than its idle. It is pulled
+    back, so that the nose moves by no more than the stretch of the leap, in picture heights."""
+    art = StageArt(Layout((1920, 1080)), root=ROOT, lily=False)
+    idle, step = art.small(name, "idle"), art.small(name, "step")
+    moved = (step.get_bounding_rect().right - idle.get_bounding_rect().right) / idle.get_height()
+    assert abs(moved) <= stretch

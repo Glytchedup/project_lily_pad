@@ -56,6 +56,33 @@ FITS = {
 MAX_WIDTH = 0.55
 
 
+#: How tall each small friend of the idle show stands in its idle picture, in screen heights: in
+#: proportion to each other, none too small to see across a room, none near the size of the hero.
+SMALL_HEIGHTS = {
+    "giraffe": 0.32, "brachiosaurus": 0.31, "elephant": 0.27, "trex": 0.24, "horse": 0.23,
+    "yak": 0.23, "bear": 0.22, "unicorn": 0.22, "zebra": 0.22, "stegosaurus": 0.21,
+    "triceratops": 0.21, "lion": 0.20, "velociraptor": 0.20, "pterodactyl": 0.19, "monkey": 0.18,
+    "fox": 0.17, "koala": 0.17, "owl": 0.16, "rabbit": 0.16, "iguana": 0.15, "alligator": 0.14,
+    "quail": 0.14,
+}
+SMALL_HEIGHT = 0.18                      # of a friend with no row above
+
+#: Where a ``step`` picture lies on its ``idle`` one, ``(right, down)`` as fractions of the canvas
+#: height, for the steps painted as a whole new pose (the others are joined to their idle and need
+#: none). Flyers are laid head on head, so that only the wings beat. Walkers and hoppers move
+#: sideways only, which keeps a foot or a leap where it was painted.
+STEP_SHIFT = {
+    "bear": (-0.060, 0.0),
+    "monkey": (-0.051, 0.0),
+    "rabbit": (-0.072, 0.0),
+    "trex": (-0.057, 0.0),
+    "velociraptor": (-0.061, 0.0),
+    "owl": (0.063, 0.311),
+    "pterodactyl": (0.054, 0.231),
+    "quail": (0.050, 0.114),
+}
+
+
 def friend_for_key(key: str) -> str | None:
     """The friend this key always brings, or None for a key that brings nobody."""
     key = key.upper()

@@ -2,7 +2,8 @@
 
 Nothing here decodes or scales on a key press. A friend is held as its ``idle`` picture,
 trimmed to its ink, plus only the small patches around the eyes that ``blink`` changes: the whole
-cast then costs about what a third of it would as full frames (the Pi has 1 GB of RAM).
+cast then costs about what a third of it would as full frames (the Pi has 1 GB of RAM). The idle
+show's small friends are whole ``idle`` and ``step`` pictures at their own size.
 
 Each part degrades alone and says so once: stage kit -> painted kit -> drawn art.
 """
@@ -40,7 +41,6 @@ _DAISIES = ((240, 138, 112), (250, 246, 236), (250, 206, 90))
 PIP_POSES = ("idle", "blink", "cheer")
 LILY_POSES = ("tummy", "wave", "sit", "sit_blink", "cheer")
 DAISY_STEPS = (0.35, 0.70, 1.0)
-SMALL_HEIGHT = 0.20                      # of a small friend in the idle show
 DUCKLING_HEIGHTS = (0.17, 0.14, 0.115)   # for up to five, six to eight, nine and ten
 #: A channel has to differ by this much for a pixel to belong to the blink, not to compression.
 _BLINK_DIFFERENCE = 24
@@ -529,21 +529,42 @@ class StageArt:
     # ----------------------------------------------- the small friends of the idle show
 
     def _build_small(self) -> dict[str, dict[str, pygame.Surface]]:
-        """Per friend with a ``step`` picture, both small poses on one box: trimmed to the ink of
-        the two together, so they swap in place and the bottom row is the feet."""
+        """Both small poses of every friend whose stage frames include a ``step`` picture. A friend
+        whose pictures cannot be used has none, and the show only lets it peek."""
         out = {}
-        for name, row in _table(self._painted, "animals").items():
+        for name, row in _table(self._stage, "animals").items():
             try:
-                files = row["frames"]
-                if name not in cast.FRIENDS or "step" not in files:
-                    continue
-                poses = {pose: _load(self._painted_dir, files[pose]) for pose in ("idle", "step")}
-                ink = _ink(poses["idle"]).union(_ink(poses["step"]))
-                out[name] = {pose: _to_height(_cut(image, ink), self.layout.px(SMALL_HEIGHT))
-                             for pose, image in poses.items()}
+                if name in cast.FRIENDS and "step" in row["frames"]:
+                    out[name] = self._small_pair(name, row)
             except _ERRORS as exc:
                 log.warning("No small %s: %s", name, exc)
         return out
+
+    def _small_pair(self, name: str, row: dict) -> dict[str, pygame.Surface]:
+        """``idle`` and ``step`` on one box, trimmed to the ink of the two together: swapping them
+        in place moves only what the step moves, and the bottom row is the feet."""
+        idle, step = (_load(self._stage_dir, row["frames"][pose]) for pose in ("idle", "step"))
+        if idle.get_size() != step.get_size():
+            raise ValueError("frames must share one canvas")
+        right, down = cast.STEP_SHIFT.get(name, (0.0, 0.0))
+        if row.get("faces_left"):
+            idle, step = (pygame.transform.flip(image, True, False) for image in (idle, step))
+            right = -right
+        inks = [image.get_bounding_rect() for image in (idle, step)]
+        if not all(ink.w and ink.h for ink in inks):
+            raise ValueError("an empty picture")
+        shifts = (0, 0), (round(right * idle.get_height()), round(down * idle.get_height()))
+        box = inks[0].union(inks[1].move(shifts[1]))
+        k = cast.SMALL_HEIGHTS.get(name, cast.SMALL_HEIGHT) * self.layout.h / inks[0].h
+        size = max(1, round(box.w * k)), max(1, round(box.h * k))
+        frames = []
+        for image, (x, y) in zip((idle, step), shifts):
+            whole = pygame.Surface(box.size, pygame.SRCALPHA)
+            # Added to clear black, not blended with it: the soft edge keeps its colour.
+            whole.blit(image, (x - box.x, y - box.y), special_flags=pygame.BLEND_RGBA_ADD)
+            frames.append(_scaled(whole, size))
+        ink = _ink(frames[0]).union(_ink(frames[1]))
+        return {pose: _cut(frame, ink) for pose, frame in zip(("idle", "step"), frames)}
 
     @property
     def small_names(self) -> frozenset[str]:

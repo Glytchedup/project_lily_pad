@@ -1,9 +1,11 @@
-"""Touch up the stage kit's frames: shut a far eye in a blink, open a gap the background removal missed.
+"""Touch up the stage kit's frames: shut a far eye in a blink, open a gap the background removal missed, mend a
+step whose tail is cut.
 
 The painted sheets shut only the near eye of the bear and the lion, which reads as a wink when the stage holds the
 frame, and leave the alligator's far lid cramped around a speck of light. They also leave the lion an opaque white
 sliver between the front legs. ``stage_pack.py`` calls ``shut_far_eye`` on the packed blink frame and ``clear_gap``
-on every packed frame before it is encoded; there is nothing to run here.
+on every packed frame before it is encoded, and ``mend_step`` on the step master before it is packed; there is
+nothing to run here.
 Each ``FAR_EYES`` and ``GAPS`` row is in pixels of those packed frames, so it holds for the size it names and no other.
 
 The eye is filled with fur that runs in smoothly from the fur around it, then the face's own dark line is
@@ -13,6 +15,11 @@ For an eye, only pixels inside the outline change, never alpha.
 A gap is made see-through. Its soft edge is unmixed from the white: a pixel part way between white and the dark line
 becomes the line's colour, that much less opaque, so the line keeps its width. Nothing is random, and a second coat
 gives the same picture.
+
+A walker's step master is ``idle`` above a level line and the step panel below it. A tail that the step swings out
+starts above that line, so the join cuts it through. ``mend_step`` takes everything behind a column from the step
+panel instead: the panel is whole, and at that column the two backs lie on each other. Each ``MEND`` row is in
+pixels of the masters.
 """
 
 from dataclasses import dataclass
@@ -118,6 +125,44 @@ def clear_gap(name, frame):
     part[white, 3] = 0
     part[white | edge, :3] = gap.line                                          # no pale fringe when it is scaled
     return Image.fromarray(pixels, "RGBA")
+
+
+@dataclass(frozen=True)
+class Mend:
+    size: tuple              # the step master's size
+    shift: tuple             # where the cut step panel lies on it
+    cut: int                 # everything left of this column comes from the panel
+
+
+MEND = {
+    "brachiosaurus": Mend((1026, 1139), (-2, 0), 560),
+    "elephant": Mend((1017, 1011), (-2, 0), 420),
+    "horse": Mend((1096, 1107), (-2, 1), 660),
+    "lion": Mend((1113, 1005), (-2, 0), 600),
+    "stegosaurus": Mend((1011, 754), (-6, -13), 420),
+    "triceratops": Mend((1040, 873), (-2, 0), 520),
+    "unicorn": Mend((1020, 1178), (-2, -1), 520),
+    "yak": Mend((973, 847), (-2, 0), 220),
+    "zebra": Mend((1027, 1080), (-2, 0), 400),
+}
+JOIN = 30                    # columns over which the panel gives way to the master
+
+
+def mend_step(name, step, panel):
+    """``step`` with what lies behind the cut taken from its ``panel``, so that the tail is whole."""
+    mend = MEND[name]
+    if step.size != mend.size:
+        raise ValueError(f"{name}'s step is mended on a {mend.size} master, not {step.size}: measure it again")
+    whole = Image.new("RGBA", step.size)
+    whole.paste(panel, mend.shift)
+    across = np.clip((mend.cut + JOIN / 2 - np.arange(step.width)) / JOIN, 0, 1)
+    weight = Image.fromarray(np.tile(np.rint(across * 255).astype(np.uint8), (step.height, 1)))
+    # Mixed with alpha multiplied in, so that a clear pixel lends no colour.
+    out = Image.composite(whole.convert("RGBa"), step.convert("RGBa"), weight).convert("RGBA")
+    # Kept inside the step's own ink: a wider frame would rescale all three of the creature's frames.
+    kept = Image.new("RGBA", step.size)
+    kept.paste(out.crop(box := step.getchannel("A").getbbox()), box[:2])
+    return kept
 
 
 def _fill(rgb, hole, fur, reach):

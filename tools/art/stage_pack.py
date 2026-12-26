@@ -10,8 +10,9 @@ kept). Each box below bounds
 the whole canvas, margins included, and no master is upscaled. Rerunning writes the same bytes.
 
 A creature repainted after the masters were saved (``REPAINTED``) is first rebuilt from its pose sheet with
-``stage_build``, in a temporary directory. ``stage_eyes`` shuts the far eye where the painted blink left it open and
-opens the gap the background removal missed.
+``stage_build``, in a temporary directory. ``stage_eyes`` shuts the far eye where the painted blink left it open,
+opens the gap the background removal missed and mends a step whose tail the splice cut (from the cut panels, in
+``cut/`` beside the masters).
 """
 
 import argparse
@@ -61,19 +62,31 @@ def pack_one(name, painted, masters, root):
     poses = PIP_POSES if name == "pip" else ("idle", "blink", "step")[:len(painted["frames"])]
     panels = [masters / name / f"item{i}.png" for i in range(len(poses))]
     saved = pack.scale_canvas, splice.register
+    mended, as_cut = TemporaryDirectory(), {}
+    if name in stage_eyes.MEND:
+        with Image.open(panels[2]) as step, Image.open(masters.parent / "cut" / name / "item2.png") as cut:
+            whole = stage_eyes.mend_step(name, step.convert("RGBA"), cut.convert("RGBA"))
+            as_cut[whole.tobytes()] = step.convert("RGBA")
+        panels[2] = Path(mended.name) / "item2.png"
+        whole.save(panels[2])
 
     def canvas(*args, **kwargs):
         frames = margin_canvas(*args, **kwargs)
         frames[1] = stage_eyes.shut_far_eye(name, frames[1])
         return [stage_eyes.clear_gap(name, frame) for frame in frames]
 
-    pack.scale_canvas, splice.register = canvas, sb._register
+    def register(master, edit, eye=None):
+        # A mended step lies where the joined one did: the swung-out tail must not move the body.
+        return sb._register(master, as_cut.get(edit.tobytes(), edit), eye)
+
+    pack.scale_canvas, splice.register = canvas, register
     sb.FALLBACK["offset"] = sb.base_offset if gait in ("walk", "pip") else sb.centroid_offset
     try:
         return pack.pack(name, panels, gait=gait, root=root, eye=painted["eye_at"],
                          height=HEIGHTS.get(name, HEIGHT), max_width=WIDTH)[0]
     finally:
         pack.scale_canvas, splice.register = saved
+        mended.cleanup()
 
 
 def credit_rows(files, current=""):
@@ -82,6 +95,7 @@ def credit_rows(files, current=""):
     first = next(i for i, line in enumerate(lines) if line.startswith("| `"))
     rows = {line.split("`")[1]: line for line in lines[first:] if line.startswith("| `")}
     notes = [(f"{name}/blink.webp", "far eyelid painted") for name in stage_eyes.FAR_EYES]
+    notes += [(f"{name}/step.webp", "tail made whole") for name in stage_eyes.MEND]
     notes += [(f"{name}/{pose}.webp", "gap between the legs cleared")
               for name, gap in stage_eyes.GAPS.items() for pose in gap.poses]
     for file, note in notes:
