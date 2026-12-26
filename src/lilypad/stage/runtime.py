@@ -22,7 +22,13 @@ log = logging.getLogger(__name__)
 
 
 def is_stage(cfg) -> bool:
-    return cfg.experience.mode == "stage"
+    """Does the app start on the stage? ``shuffle`` does: the pond takes the next turn."""
+    return cfg.experience.mode in ("stage", "shuffle")
+
+
+def rotates(cfg) -> bool:
+    """Do the stage and the pond take turns, changing over while the screen is dark?"""
+    return cfg.experience.mode == "shuffle"
 
 
 def build_engine(size, cfg, *, root, rng=None, lily_seed=None) -> StageEngine:

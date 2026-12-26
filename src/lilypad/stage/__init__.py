@@ -22,6 +22,7 @@ class Cue:
     count       ``n``: the number aloud; ``name="final"`` for the last ("Three!")
     say         ``name``: a narrator clip by id, such as ``praise/party_start``
     boing       Pip's hop
+    lullaby     the sunset's music begins; ``name="stop"``: it fades out now
     ==========  ==================================================================
     """
 
