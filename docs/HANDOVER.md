@@ -1,30 +1,54 @@
-# Handover: Lily Pad, the stage with its idle ladder, taking turns with the pond
+# Handover: put Lily Pad's stage on the Pi
 
-_Written 2026-12-26, at the end of the session that finished draft PR #8._
+_Written 2026-12-26, after PR #8 was merged._
 
 ## Goal
 
-A first-principles redesign of the toddler keyboard toy for a 20-month-old, on the exploratory branch
-`explore/toddler-first-redesign` (draft PR https://github.com/Glytchedup/project_lily_pad/pull/8 into
-`main`). It is built: the stage, the idle show, the nap any key ends, taking turns with the pond, and a
-recorded call for each of the 30 friends with one lullaby, and a dance line for the party (D53).
+Dave asked for a toddler-first redesign of the keyboard toy for his 20-month-old. It is built and merged.
+What is left is getting it onto the Pi called `lilypad`, which still runs the old version, and
+making the Pi reachable from other networks with Tailscale so that this is the last time it has to be
+on the same network.
 
 ## State
 
-- **Checked on the PC only.** The PR body has the results; CLAUDE.md, "The stage", has the commands.
-- **Not checked:** nothing has run on the Pi, and nobody has judged the calls, the lullaby or the mix by
-  ear. `VERIFY.md` section 7d is the list for the device.
+- **Merged:** PR https://github.com/Glytchedup/project_lily_pad/pull/8 is in `main` as `0a548ca`, with
+  all GitHub checks green (Python 3.11, 3.13, shell). It holds the stage, the idle show, the nap, taking
+  turns with the pond, the recorded calls, the lullaby and the party's dance line (`PLAN.md` D45 to D53).
+- **Tests:** 7799 passed, 7 skipped on Windows; 7689 passed, 16 skipped on Linux (WSL).
+- **Dave played it on the PC** and said "Looks good", dance line included.
+- **Bench on the PC, 1080p, party, p99 frame:** 3.2 ms with five dancers, 2.6 with three, 2.0 with none.
+- **Not checked:** nothing has run on the Pi (last known there: `2e612a8`, 2026-11-26).
 - **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
-  (sections 1 to 15), SPEC-16 wins. Reasons are `PLAN.md` D45 to D53.
-- **Money:** $3.57 of the $15 is spent (`work/spend-toddler.json`, git-ignored). The OpenRouter account
-  has about $0.6 left, and at that level it refuses parallel requests: send one at a time.
+  (sections 1 to 15), SPEC-16 wins.
 
 ## Next step
 
-Dave plays with it (`python -m lilypad --dev`) and listens. Then he decides on merging and on the Pi.
-An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic until that file gets
-`[experience] mode = "shuffle"`. A config copied from an earlier state of this branch has
-`wind_down_minutes = 10.0`; set it to `0.0`, or play ends after ten minutes.
+**Once this PC is on the Pi's network, run `pwsh -NoProfile -File tools/pi/find_pi.ps1`.** Then:
+
+1. Get Dave's go for the Pi in the new session. On 2026-12-26 he approved, for `lilypad`: installing
+   Tailscale and the new version, copying his songs, and two restarts. The production rule wants it
+   again in a new session. Someone should be near the Pi for the restarts.
+2. Read-only checks (step 1 of the deploy recipe below). Also note which branch the checkout is on,
+   free space, `/etc/lilypad/config.toml`, and whether `/opt/lilypad/music` has songs already.
+3. Unlock and restart (recipe step 2). Root is read-only until then, so nothing installed earlier lasts.
+4. Tailscale: install it on the Pi with its official installer, run `sudo tailscale up`, and give Dave
+   the sign-in link to approve. Its state is in `/var/lib/tailscale`, so sign in before the card is
+   locked again. A locked card also forgets later changes to that state: tell Dave about turning off
+   key expiry for `lilypad` in the Tailscale admin page, and check that it still connects after the
+   relock restart. This PC needs Tailscale too, on the same account (see Environment).
+5. Songs: copy this PC's `music/` (11 MP3s and 11 `.beats.json`, 37 MB) to `~/project_lily_pad/music` on
+   the Pi before `install.sh`, which copies that folder to `/opt/lilypad/music`. Use a tar file: some
+   names have special characters. Look at what is there first and keep it.
+6. Install from `main` (recipe step 3).
+7. Back up `/etc/lilypad/config.toml`, then bring it up to the repo's `config.toml`. `install.sh` keeps
+   the old file, and without `[experience] mode = "shuffle"` the Pi stays on the pond. If the file already
+   has a `[stage]` table with `wind_down_minutes = 10.0`, set `0.0`, or play ends after ten minutes.
+8. Measure with the service stopped: `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --mode stage
+   --scenario party --display` (and `busy`, `show`, `evening`). If the party does not hold 60 fps, set
+   `[stage] party_dancers = 3` and measure again; `0` is the party without the line.
+9. Relock (recipe step 5), then go through `VERIFY.md` section 7d with Dave: sound, the real keyboard's
+   lights, the dance on the TV.
+10. Update the Ground-Zero registry (below) and the memory notes.
 
 ## Parked / accepted
 
@@ -43,8 +67,12 @@ An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic un
 - The duck and the sheep lift 4 to 7 px clear of the grass at the top of a peekaboo pop. Small walkers
   still glide a little on each pose. The classic kit's own `step` pictures keep their flat cut.
 - The pond's turn keeps its synthesised animal cues.
-- **Ground-Zero** (`registry/projects/project-lily-pad.yaml`) does not mention the stage yet; update it
-  when the PR merges or reaches the Pi.
+- **Ground-Zero** (`C:/Github_Repos/Ground-Zero`, `registry/projects/project-lily-pad.yaml`) has not been
+  updated for the merge. Do it with the Pi install, as one PR there.
+- **Raspberry Pi Connect does not reach this Pi.** Dave's account lists `lilypad`, last seen 2026-08-12 and
+  with no remote shell; the card seems to have been rewritten after that. It is browser-only in any case.
+- **Nobody has judged by ear** whether the dance fits Dave's songs. "Good Life" and "Rescue Me" were the
+  hardest to pin down.
 - **PR #4** (`worktree-improvements-and-testing`, August) is ported feature by feature, never merged.
 - **From the November handover:** the painted letter V keeps its old pattern (a paid one-sheet job;
   confirm the spend first); the bundled songs' beat maps have no drop markers; with
@@ -61,6 +89,10 @@ An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic un
 - **Codex:** name the model on every launch; gate on
   `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
   `~/.claude/hooks/reap-codex-brokers.ps1`.
+- **Tailscale** was not on this PC on 2026-12-26 (`winget install --id Tailscale.Tailscale -e`, then Dave signs
+  in). He has an account in use on another device.
+- **Try the party on the PC:** `python -m lilypad --dev --config work/party.toml` (five animals earn it;
+  `work/` is git-ignored).
 - **Pi access:** `lilypad.local` (IPv6 mDNS; Ethernet `end0` is `192.168.0.131/24`), user `pi`, key
   `~/.ssh/lilypad_ed25519`, passwordless sudo, Git's `ssh.exe`/`scp.exe`. `tools/pi/find_pi.ps1` finds
   it; `tools/pi/pi_run.ps1` runs scripts (`-Script`, `-Command`), restarts (`-Restart`) and fetches.
@@ -110,3 +142,14 @@ Settled; a fresh session builds on them.
 - **Lily's pictures are never sent to an outside service** without Dave saying so.
 - From November, still true: `main` is the only official branch; party rule is 8 distinct animals with
   a 120 s gap; deploys never upgrade system packages; the EDID pin fixes boot order.
+
+- **The dance line** (D53): five dancers, no fireworks, no dark sky; the bow comes when the song ends.
+
+## Files touched
+
+- `src/lilypad/stage/danceline.py`, `petals.py`: new, the line and the flowers.
+- `src/lilypad/stage/party.py`, `engine.py`, `art.py`, `cast.py`, `idleshow.py`, `src/lilypad/lighting/stage.py`,
+  `src/lilypad/config.py`, `config.toml`: wiring, pictures, the lights' swell, `[stage] party_dancers`.
+- `src/lilypad/bench.py`: the party scene presses keys for solos and flowers.
+- `tests/stage/test_danceline.py` and the other stage tests.
+- `music/*.beats.json`: on this PC only, git-ignored.
