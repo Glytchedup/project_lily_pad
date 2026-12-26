@@ -93,9 +93,12 @@ class Friend:
         way down it comes back without a word."""
         self._sounds_until = until
 
-    def doze(self, hold: float) -> None:
+    def doze(self, hold: float, now: float | None = None) -> None:
         """Sleepy from now on: eyes shut, ``hold`` after a press, no own sound still to come.
-        A sound that is already sounding is left to finish."""
+        A sound that is already sounding is left to finish. Given ``now``, it stays ``hold``
+        from then, whatever was left of its stay by day."""
+        if now is not None:
+            self._keep_until = now + hold
         self.sleepy, self._hold = True, hold
         self._calls, self._voice_due = False, None
 

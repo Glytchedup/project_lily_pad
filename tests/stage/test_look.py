@@ -70,10 +70,22 @@ def _cut_columns(image):
     return [at for stretch in stretches if len(stretch) >= max(6, 0.04 * w) for at in stretch]
 
 
+def _foot_columns(image):
+    """``(column, row)`` of the lowest ink wherever it is within two pixels of the picture's
+    lowest: the bottom edge of a whole, outlined figure, which has no cut to find."""
+    solid = pygame.mask.from_surface(image, 127)
+    w, h = solid.get_size()
+    low = [next((y for y in range(h - 1, -1, -1) if solid.get_at((x, y))), None) for x in range(w)]
+    bottom = max(y for y in low if y is not None)
+    return [(x, y) for x, y in enumerate(low) if y is not None and y >= bottom - 2]
+
+
 @pytest.mark.parametrize("pose", ["rest", "pop"])
 @pytest.mark.parametrize("name", ["cow", "duck", "pig", "sheep"])
 def test_no_page_shows_under_a_cut_at_rest_or_at_the_top_of_a_pop(art, name, pose):
-    """Against the bank as painted, its grass gaps included, at every step of the party's sway."""
+    """Under the cut, or under the lowest rows of the duck and the sheep, which are outlined all
+    round. Against the bank as painted, its grass gaps included, at every step of the party's
+    sway."""
     lay, hero = art.layout, art.heroes[name]
     cut = _cut_columns(hero.image)
     if name == "cow":                                    # her cut runs through a black patch too
@@ -81,8 +93,10 @@ def test_no_page_shows_under_a_cut_at_rest_or_at_the_top_of_a_pop(art, name, pos
         w, h = solid.get_size()
         cut += [(x, y) for x in range(w) for y in range(h - 1, h - 4, -1)
                 if solid.get_at((x, y)) and not any(solid.get_at((x, b)) for b in range(y + 1, h))]
-    if name in ("cow", "pig"):
-        assert len(cut) > 0.3 * hero.image.get_width()   # the edge under test was found
+    if name in ("duck", "sheep"):
+        cut += _foot_columns(hero.image)
+    floor = 0.3 if name in ("cow", "pig") else 0.08
+    assert len(cut) > floor * hero.image.get_width()     # the edge under test was found
     y = lay.crest() + cast.fit_for(name).sink * lay.h - (lay.px(PEEK_OVERSHOOT) if pose == "pop" else 0)
     reach = round(SWAY * lay.h)
     shows = []
@@ -92,6 +106,12 @@ def test_no_page_shows_under_a_cut_at_rest_or_at_the_top_of_a_pop(art, name, pos
             under = at.left + x, at.top + low + 1
             if under[1] < art.bank_top or art.bank.get_at((under[0], under[1] - art.bank_top)).a < 128:
                 shows.append((sway, under))
+    if name in ("duck", "sheep") and pose == "pop":
+        # A whole figure has no cut to hide: like every friend with feet, the pop may lift it
+        # clear of the grass, by no more than the pop itself.
+        lift = lay.px(PEEK_OVERSHOOT)
+        shows = [(sway, (x, y)) for sway, (x, y) in shows
+                 if art.bank.get_at((x, y + lift - art.bank_top)).a < 128]
     assert not shows, (len(shows), shows[:5])
 
 

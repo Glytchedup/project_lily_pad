@@ -213,7 +213,7 @@ class Night:
     def _begin_dusk(self, now: float) -> None:
         self._enter("dusk", now)
         if (friend := self._engine.friend_up) is not None:
-            friend.doze(DUSK_HOLD)          # nothing calls out once the sun starts down
+            friend.doze(DUSK_HOLD, now)     # nothing calls out once the sun starts down
 
     def _dusk_may_begin(self, now: float) -> bool:
         engine = self._engine

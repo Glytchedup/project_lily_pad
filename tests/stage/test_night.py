@@ -12,6 +12,7 @@ from lilypad import config
 from lilypad.input.mapper import classify
 from lilypad.stage import cast, runtime
 from lilypad.stage.art import MOON, SUN, PageGrade
+from lilypad.stage.night import DUSK_HOLD
 
 ROOT = Path("src/lilypad/assets")
 SIZE = (640, 360)
@@ -151,6 +152,20 @@ def test_the_combo_starts_dusk_without_waiting_for_an_empty_page():
     room.run(1.0)
     room.combo()
     assert room.engine.phase == "dusk" and room.engine.friend == "cow"
+
+
+@pytest.mark.parametrize("stay", [{}, {"hold_seconds": 12.0}], ids=["default", "hold-12"])
+def test_a_friend_up_when_dusk_begins_stays_five_seconds_more(stay):
+    """Whatever was left of its stay by day: under five seconds with the default, more with 12."""
+    room = Room(**stay)
+    room.press("C")
+    room.run(1.0)
+    room.combo()
+    assert room.engine.phase == "dusk" and room.engine.friend == "cow"
+    room.run(room.began + DUSK_HOLD - 2 * STEP - room.now)
+    assert room.engine.friend == "cow"
+    room.run(4 * STEP)
+    assert room.engine.friend is None             # on its way down
 
 
 def test_the_combo_needs_every_key_for_the_whole_time_without_a_gap():
