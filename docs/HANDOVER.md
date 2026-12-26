@@ -34,9 +34,9 @@ An installed Pi keeps its own `/etc/lilypad/config.toml`, so it stays classic un
   begun and released inside it is missed; a goodnight combo pressed in it must be pressed again.
 - **On a digit that wakes the pond,** the hello takes the place of "one". Older than this branch.
 - **A key pressed in the last moment of a bedtime's fade** can ring for about a second in the dark.
-- **From reading only, never seen:** a USB fault on the very frame the keyboard lights go out could
-  leave them lit; `music.tunes = "always"` plays on for the 5 s of dark before the pond's change-over;
-  a duckling picture that decodes but is empty would raise on the first digit.
+- **From reading only, never seen:** a tap lost to a full queue while another key stays held can go
+  unnoticed; a keyboard that fails once to say what is held needs those keys pressed again; a USB fault on the very frame the keyboard lights go out could
+  leave them lit; `music.tunes = "always"` plays on for the 5 s of dark before the pond's change-over.
 - The duck and the sheep lift 4 to 7 px clear of the grass at the top of a peekaboo pop. Small walkers
   still glide a little on each pose. The classic kit's own `step` pictures keep their flat cut.
 - The pond's turn keeps its synthesised animal cues.

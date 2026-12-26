@@ -230,9 +230,12 @@ def test_the_sleeping_friends_own_key_wakes_that_one_and_no_double(key):
     assert name == cast.friend_for_key(key)
     at = house.now
     house.frame(down=[key])
+    words = []
     for i in range(60):
         assert [who for who, _ in house.engine.subjects()] == [name]
+        words.append(house.engine.friend_up.word_alpha(house.now))
         house.frame(up=[key] if i == 0 else ())
+    assert words[0] == 0.0 and words == sorted(words) and words[-1] == 1.0   # it fades in, as ever
     friend = house.engine.friend_up
     assert friend.name == name and not friend.sleepy
     assert ("name", name) in house.heard(at, "name")

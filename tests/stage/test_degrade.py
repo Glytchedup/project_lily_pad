@@ -137,3 +137,14 @@ def test_a_missing_night_line_falls_back_to_night_night(audio):
     assert night is not None, "no narrator on this machine"
     assert narrator_says(audio, "night/nobody") == night
     assert narrator_says(audio, "night/cow") not in (None, night)
+
+
+def test_an_empty_duckling_picture_does_not_stop_the_count(audio, tmp_path):
+    root = copy_kits(tmp_path, "fonts", "stage", "painted")
+    name = tomllib.loads((root / "stage" / "manifest.toml").read_text(encoding="utf-8"))["props"]["duckling"]
+    pygame.image.save(pygame.Surface((64, 64), pygame.SRCALPHA), str(tmp_path / "empty.png"))
+    (tmp_path / "empty.png").replace(root / "stage" / name)      # the loader goes by content
+    rig = Rig(audio, root=root)
+    rig.tap("3")
+    rig.run(1.0, every=lambda: rig.engine.draw(rig.screen))
+    assert rig.engine.counting.active

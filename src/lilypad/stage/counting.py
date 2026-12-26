@@ -46,6 +46,8 @@ def _feet(sprite) -> range:
     """The columns a duckling's feet fill, counted from its anchor."""
     w, h = sprite.image.get_size()
     ink = sprite.image.subsurface((0, h - h // 10, w, h // 10)).get_bounding_rect(min_alpha=128)
+    if not ink.w:                            # a damaged picture: it stands on its whole width
+        ink = pygame.Rect(0, 0, w, 1)
     return range(ink.left - sprite.ax, ink.right - sprite.ax)
 
 

@@ -94,7 +94,9 @@ class Friend:
         is, it only comes up."""
         self._moved_at, self._from = now, looker._offset(now)
         self._move = "dive" if 2 * self._from < self._depth else "rise"
-        self._fade = (now, looker.word_alpha(now), now + 0.15, 1.0)
+        self.sway = looker.sway
+        if looker._word is not None:                      # a sleeper has none: it comes as ever
+            self._fade = (now, looker.word_alpha(now), now + 0.15, 1.0)
 
     def speaking_until(self, until: float) -> None:
         """Treat it as speaking until then: its own key only gets a nod, and if it was on its
@@ -162,6 +164,7 @@ class Friend:
         since = now - self._moved_at
         if self._move == "dive" and since >= DROP_SECONDS:
             self._go("rise", now)
+            self.sway = 0.0                               # out of sight, so nobody sees it move
         elif self._move == "rise" and since >= RISE_SECONDS:
             self._go("rest", now)
         elif self._move == "down" and since >= PEEK_DOWN:

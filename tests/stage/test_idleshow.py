@@ -454,6 +454,18 @@ def test_her_key_on_whoever_is_looking_in_sends_that_one_down_and_up_again(monke
     assert engine.friends_met == house.met == [name]
 
 
+def test_a_friend_that_was_swaying_goes_down_where_it_stood(monkeypatch):
+    house = House(**SHOW)
+    look_in(house, monkeypatch, "cow", "resting")
+    house.show._peeker.sway = 12.0                            # as at the end of a party
+    x = house.show.bounds(house.now)[0].centerx
+    house.frame(down=["C"])
+    friend = house.engine.friend_up
+    assert friend.bounds(house.now).centerx == x
+    house.run(DROP_SECONDS + 0.05)
+    assert friend.bounds(house.now).centerx == x - 12
+
+
 def test_another_key_never_makes_one_that_is_leaving_stay_longer(monkeypatch):
     house = House(**SHOW)
     look_in(house, monkeypatch, "cow", "resting")
