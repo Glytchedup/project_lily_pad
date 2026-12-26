@@ -325,7 +325,7 @@ given it is a starting guess, not a measurement: record the real one and fix thi
 - [ ] 1080p60 holds while friends rise, duck and leave, during a party and while ducklings
       are counted: no visible stutter. Stop the service, then
       `sudo /opt/lilypad/venv/bin/python -m lilypad.bench --mode stage --scenario busy --display --config /etc/lilypad/config.toml`
-      (also `--scenario party` and `--scenario evening`): record the median, p99 and max frame
+      (also `--scenario party`, `evening` and `show`): record the median, p99 and max frame
       time and `picture_bytes_total`.
 - [ ] The six-second fade to black at goodnight is smooth. It is one whole-screen multiply
       pass per frame, the only one the stage makes.

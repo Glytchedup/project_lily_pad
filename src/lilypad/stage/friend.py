@@ -133,7 +133,7 @@ class Friend:
 
     def leave(self, now: float, seconds: float = EXIT_SECONDS) -> None:
         """Go down behind the bank, the word with it, saying nothing more."""
-        if self.leaving and seconds >= self._exit_seconds:
+        if self.leaving and now + seconds >= self._moved_at + self._exit_seconds:
             return
         self._fade = (now, self.word_alpha(now), now + seconds, 0.0)
         self._go("exit", now)

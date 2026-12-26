@@ -17,7 +17,8 @@ Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is bui
 - **Tools.** Film scenarios `show` and `nap`; `lilypad.bench --scenario show`; `tools/art/sfx.py` (buys one sound take through the spend ledger) and `tools/art/hear.py` (asks a listening model what a clip sounds like).
 
 ### Fixed (2026-12-26)
-- **Keys pressed while nobody reads the keyboard** (the seconds a change-over takes, any long stall). The kernel throws its queue of 64 events away when it fills, and a held key fills it in under a second. The Pi's keyboard backend now asks the device what is down and catches up, so a key held through it acts and the parent's exit combo counts. When taps are lost beyond telling which keys they were, they still wake the toy.
+- **Keys pressed while nobody reads the keyboard** (the seconds a change-over takes, any long stall). The kernel throws its queue of 64 events away when it fills, and a held key fills it in a second or two. The Pi's keyboard backend now asks the device what is down and catches up, so a key held through it acts and the parent's exit combo counts. When taps are lost beyond telling which keys they were, they still wake the toy.
+- The key of the friend looking in, or of the one asleep on the night page, moves that friend; it no longer draws a second one behind it.
 - A damaged sound cue is silence in the pond too; it used to end the app. `escape.hold_seconds = 0` no longer does.
 - Nine of the stage kit's `step` pictures had a flat cut where two paintings had been joined; the stage pack now mends the join. The classic pond's own `step` pictures (`assets/painted`) still have it.
 

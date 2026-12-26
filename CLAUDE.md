@@ -56,7 +56,7 @@ Python 3.11+ package `lilypad/`, src-layout:
   (direct USB control, primary on Pi), `openrazer_backend` (fallback), `mock` (dev).
   `keymap.py` maps keycodes to the BlackWidow's (row, col) matrix for ripple math.
 - `audio/` — pygame.mixer cues, procedurally generated, plus the bundled AI-generated
-  narrator clips and party anthems (zero copyrighted assets *in the repo* — see
+  narrator clips, friends' calls, lullaby and party anthems (zero copyrighted assets *in the repo* — see
   `background_folder` below for the one deliberate, git-ignored
   exception). `music.py` is the theory core: every key maps to a **C major
   pentatonic** note, derived from `lighting/keymap.py`'s matrix (lower rows = lower
@@ -289,7 +289,7 @@ Rules that are easy to break:
   (`SYN_DROPPED`), and `keys_lost` wakes the toy when it cannot say which keys were tapped.
 - **The lullaby and the party's track share `pygame.mixer.music`.** Both go through `StageAudio`.
 - **The stage decides, sound and lights follow.** Audio and lights act on the cues the engine
-  emits (lights also read the raw key-down, `friend_key` and `phase`). `StageAudio.on_action` is
+  emits (lights also read the raw key-down, `friend_key`, `show_key` and `phase`). `StageAudio.on_action` is
   silent: a new sound is a new cue or cue use, emitted by the engine.
 - **Stage loop steps live in `stage/runtime.py`.** `__main__`, `tools/art/filmstrip.py`,
   `tools/art/capture.py --stage` and `lilypad.bench` call it, so the tools measure the real app; a

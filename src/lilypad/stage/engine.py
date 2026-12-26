@@ -273,7 +273,7 @@ class StageEngine:
               sleepy: bool | None = None, met: bool = True, word: bool | None = None) -> Friend:
         """Bring a friend up. ``met=False`` when no press asked for it, so it is not counted."""
         self.take_stage(now)
-        looker = self.idle_show.take(name, now)
+        looker = self.idle_show.take(name, now) or self._take_outgoing(name)
         self._friend = Friend(
             name, key, self.art, now, hold=self.night.hold_seconds, emit=self.emit,
             name_seconds=lambda n: self.name_seconds(n), voice_seconds=lambda n: self.voice_seconds(n),
@@ -288,6 +288,14 @@ class StageEngine:
             if self.on_animal is not None:
                 self.on_animal(name, now)
         return self._friend
+
+    def _take_outgoing(self, name: str) -> Friend | None:
+        """The same friend, dropping because its own key ended the night it slept in."""
+        for friend in self._outgoing:
+            if friend.name == name:
+                self._outgoing.remove(friend)
+                return friend
+        return None
 
     # ----------------------------------------------------------------- the loop
 

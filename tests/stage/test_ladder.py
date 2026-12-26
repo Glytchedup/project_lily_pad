@@ -11,7 +11,7 @@ import pytest
 from lilypad import config
 from lilypad.input.base import KeyEvent
 from lilypad.input.mapper import KeyMapper
-from lilypad.stage import runtime
+from lilypad.stage import cast, runtime
 from lilypad.stage.art import MOON, SUN, PageGrade
 from lilypad.stage.night import DUSK_SECONDS, FADE_AT, FADE_SECONDS, SAY_AFTER, SLEEPER_AT
 
@@ -217,6 +217,25 @@ def test_a_letter_at_any_moment_of_a_nap_brings_its_friend_at_once_and_only_once
         assert house.heard(at, "name") == [("name", name)], moment
         assert house.heard(at, "voice") == [("voice", name)], moment
         assert house.heard(at, "say", "lullaby") == [STOP], moment
+
+
+@pytest.mark.parametrize("key", ["D", "C", "G"])
+def test_the_sleeping_friends_own_key_wakes_that_one_and_no_double(key):
+    house = House()
+    house.tap(key)
+    house.nap()
+    house.until(lambda: house.engine.phase == "goodnight" and house.engine.friend_up, 200.0)
+    house.run(3.0)
+    name = house.engine.friend_up.name
+    assert name == cast.friend_for_key(key)
+    at = house.now
+    house.frame(down=[key])
+    for i in range(60):
+        assert [who for who, _ in house.engine.subjects()] == [name]
+        house.frame(up=[key] if i == 0 else ())
+    friend = house.engine.friend_up
+    assert friend.name == name and not friend.sleepy
+    assert ("name", name) in house.heard(at, "name")
 
 
 def test_a_digit_at_any_moment_of_a_nap_counts_from_one():

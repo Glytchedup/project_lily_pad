@@ -218,13 +218,13 @@ class Audio:
 
     def __init__(self, house, staged):
         self.house, self.staged, self.closed = house, staged, False
-        self.actions, self.met, self.said = [], [], []
+        self.actions, self.met, self.said, self.active_at = [], [], [], []
 
     def on_action(self, action): self.actions.append(action.key)
     def note_animal(self, name, now): self.met.append(name)
     def narrate(self, line, now=None): self.said.append(line)
     def storybook_shown(self, *card): pass
-    def notify_activity(self, now): pass
+    def notify_activity(self, now): self.active_at.append(now)
     def on_celebration(self): pass
     def set_idle(self, idle): pass
     def tick(self, now): pass
@@ -708,8 +708,9 @@ def test_taps_that_nobody_can_name_still_wake_the_toy(play, turn):
         house.keyboard.keys_lost = False
         yield
         assert house.engine.woken == 1 and not house.engine.asleep and house.engine.actions == []
+        assert len(house.audio.active_at) == 1, "its music may begin"
 
-    assert play(script).summary is None
+    play(script)
 
 
 # ------------------------------------------------------------------------- the pond's sound
@@ -959,6 +960,16 @@ def test_the_real_program_takes_turns_and_every_key_is_answered(evening):
     assert evening["presses"] == len(turns) and evening["counts"] == {"giraffe": len(turns)}
 
 
+def test_every_real_stage_is_joined_to_its_sound(evening):
+    for turn in evening["turns"]:
+        if turn["name"] == "stage":
+            assert turn["gates"] == ["open", "evening"] and turn["real_lengths"], turn
+
+
+def test_the_dark_lasts_five_seconds_before_a_change():
+    assert rotation.DARK_FIRST == 5.0
+
+
 def test_nothing_of_a_real_experience_outlives_its_turn(evening):
     assert [change["alive"] for change in evening["changes"]] == [[]] * 4
 
@@ -1056,11 +1067,17 @@ def _evening(folder: Path) -> dict:
             yield from house.tap("G")
             yield from house.wait(1.0)
             colour = pygame.transform.average_color(pygame.display.get_surface())[:3]
+            met, joined = sorted(house.audio._animals_met), {}
+            if house.staged:                     # keeps no reference to the parts of a turn
+                gates = [house.audio.party_gate()]
+                yield from house.until_dark()
+                joined = {"gates": gates + [house.audio.party_gate()], "real_lengths":
+                          house.engine.name_seconds == house.audio.name_seconds}
             found["turns"].append({
                 "name": "stage" if house.staged else "pond", "shown": list(shown),
-                "met": sorted(house.audio._animals_met), "lit": sum(colour) > 30,
+                "met": met, "lit": sum(colour) > 30,
                 "sounds": house.audio._enabled, "mixer": pygame.mixer.get_init(),
-                "free_channels": _free_channels()})
+                "free_channels": _free_channels(), **joined})
         yield from _leave(house)
 
     def summary(screen, stats, *args, **kwargs):

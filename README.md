@@ -14,11 +14,11 @@ opens a daisy, and a palm slap gets one soft answer.
 
 With nobody at the keys for 5 minutes, small friends walk and fly across the page to say
 they are still here. After 5 more the sun sets to a lullaby, the page says night night and
-the screen goes dark. **Any key brings the day back at once**, and does its normal thing.
+the screen goes dark. **Any key brings play back at once**, and does its normal thing.
 Each time the screen goes dark like that, the stage and the pond change places behind it.
  Eight different animals earn a party: the narrator says so, the song follows, and
-the friends met take turns dancing. From sunset on no party starts; one earned while the
-screen is black by day waits for the next key.
+the friends met take turns dancing. From sunset on no party starts, and one still
+waiting then is dropped.
 A new day starts the count towards a party again.
 
 **Classic** (`mode = "classic"`, and the pond's turn in `shuffle`) is the busy pond, and the
@@ -41,8 +41,9 @@ progress bar appears bottom-right while you hold. The app exits cleanly and
 stays exited until you `sudo systemctl start lilypad` (or reboot).
 
 **Goodnight gesture (stage only): hold BOTH Shifts + Enter for 2 seconds.** It starts
-a bedtime sunset, or a new day once it is night. A bedtime stays: keys only show the
-sleeping page until the screen has been dark for `stage.rest_minutes` (30). A party already playing its song
+a bedtime sunset. A bedtime stays: keys only show the sleeping page until the screen has been
+dark for `stage.rest_minutes` (30), or until you hold the gesture again. After a sunset that
+came by itself you do not need it: any key brings play back. A party already playing its song
 finishes first; one whose song has not started yet ends there, without its closing line.
 
 Docs: [RESEARCH.md](RESEARCH.md) · [PLAN.md](PLAN.md) · [BOM.md](BOM.md) ·
@@ -193,9 +194,9 @@ To swap a letter's animal, edit one row of
 `src/lilypad/effects/animal_specs.py` and the matching entry in
 `ANIMAL_LETTERS` / `ANIMAL_VOICES` in `src/lilypad/effects/animals.py`.
 
-## Bedtime
+## The pond's dark screen
 
-After `display.sleep_timeout` — 5 minutes by default — with nobody touching
+(The stage has its own: the sunset after `stage.night_minutes`.) In the pond, after `display.sleep_timeout` — 5 minutes by default — with nobody touching
 the keyboard, the screen goes fully black, the keyboard lights go out and the
 background music stops. Pressing any key brings it all straight back.
 
@@ -213,8 +214,9 @@ Edit `/etc/lilypad/config.toml` (dev mode uses `./config.toml`), then
 classic pond. On the stage:
 
 - It always speaks with the recorded narrator, whatever `audio.voice` says.
-- Its only music is the party: `music.tunes = "off"` means no parties, and every other value
-  means the party reward (a changed value is logged once at start).
+- Its music is the party's song and the sunset's lullaby (`stage.lullaby`).
+  `music.tunes = "off"` means no parties, and every other value means the party reward (a
+  changed value is logged when the stage is built).
 - `audio.phrases`, `lighting.mirror_animals` and `display.idle_timeout` do nothing.
 - `music.party_show` only decides whether the party's dance follows the song's beat map; off,
   it keeps a steady half-second beat.
@@ -235,7 +237,7 @@ classic pond. On the stage:
 | `stage.rest_minutes` | `30.0` | how long a bedtime's dark lasts before a key starts a new day |
 | `stage.hold_seconds` | `6.5` | how long a friend stays after the last press |
 | `stage.word` | `true` | print the friend's name |
-| `stage.goodnight_combo` | `["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]` | parent's goodnight / new-day gesture; at least 2 different keys, named as in `escape.combo` (a misspelled name never matches) |
+| `stage.goodnight_combo` | `["LEFTSHIFT", "RIGHTSHIFT", "ENTER"]` | parent's goodnight gesture: starts a bedtime, or ends one that has gone dark; at least 2 different keys, named as in `escape.combo` (a misspelled name never matches) |
 | `stage.goodnight_hold` | `2.0` | seconds the gesture is held |
 | `audio.mute` | `false` | `true` = fully silent |
 | `audio.volume` | `0.65` | keypress cue level, 0–1 |
@@ -294,8 +296,8 @@ python -m lilypad --dev --smoke 6   # 6s automated self-test, exit code 0 = heal
 Python 3.11+, pygame-ce on SDL KMSDRM (no desktop), python-evdev with an
 exclusive `EVIOCGRAB` grab, and direct-USB Razer lighting with OpenRazer and
 mock fallbacks. See [PLAN.md](PLAN.md) for the module map and
-[RESEARCH.md](RESEARCH.md) for why each piece was chosen. All key and effect cues are procedurally generated (synth + espeak-ng). The painted art, narrator
-recordings and the four bundled party anthems are AI-generated originals written
+[RESEARCH.md](RESEARCH.md) for why each piece was chosen. Key and effect cues are procedurally generated (synth + espeak-ng). The painted art, narrator
+recordings, the friends' calls and the lullaby on the stage, and the four bundled party anthems are AI-generated originals written
 for this project, credited file by file; no copyrighted characters or recordings.
 
 ## License

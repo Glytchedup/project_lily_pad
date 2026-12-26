@@ -951,7 +951,6 @@ def test_a_corrupt_call_is_logged_once_and_the_synthetic_cue_plays(kit, build, m
 
 def test_the_lullaby_is_streamed_once_and_softly(kit, build, stream, monkeypatch):
     path = kit.add("night.lullaby", 0.3)
-    audio = build()
 
     def decoded(source, *args, **kwargs):
         assert "lullaby" not in str(source), "the lullaby was decoded whole"
@@ -959,6 +958,7 @@ def test_the_lullaby_is_streamed_once_and_softly(kit, build, stream, monkeypatch
 
     real = pygame.mixer.Sound
     monkeypatch.setattr(pygame.mixer, "Sound", decoded)
+    audio = build()
     audio.play_cues([Cue("lullaby")], 10.0)
     assert stream.loaded() == [path.resolve()]
     assert stream.plays == [((), {"loops": 0, "fade_ms": 2000})]

@@ -289,21 +289,32 @@ def test_crossers_go_behind_the_bank_and_behind_lily_and_pip(light):
     assert engine.friend is None
 
 
-def test_a_peeker_stands_where_a_friend_stands_with_its_word_on_the_bank():
+def changed(one, other, rect):
+    """The share of the pixels in ``rect`` that differ between two frames."""
+    a, b = (pygame.image.tobytes(frame.subsurface(rect), "RGB") for frame in (one, other))
+    return sum(a[i:i + 3] != b[i:i + 3] for i in range(0, len(a), 3)) / (len(a) // 3)
+
+
+def test_a_peeker_stands_where_a_friend_stands_with_its_word_on_the_bank(monkeypatch):
     house = House(**SHOW)
     name = until_peek(house)
     house.run(1.5)
     (sprite, alpha) = house.show.word(house.now)
     assert sprite is house.engine.art.word(cast.word_for(name)) and alpha == 1.0
-    shown = frame_of(house)
     peeker_box, = house.show.bounds(house.now)
+    above = pygame.Rect(peeker_box.topleft, (peeker_box.w, house.engine.art.bank_top - peeker_box.top))
+    word_box = sprite.rect_at(house.engine.layout.centre_x, house.engine.layout.word_baseline)
+    shown = frame_of(house)
+    monkeypatch.setattr(house.show, "_peeker", None)
+    empty = frame_of(house)
+    monkeypatch.undo()
+    assert changed(shown, empty, above) > 0.3 and changed(shown, empty, word_box) > 0.2
     house.tap(next(k for k in cast.DINOSAUR_KEYS.keys() | set("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
                    if cast.friend_for_key(k) == name))
     house.run(1.5)
     (_, friend_box), = house.engine.subjects()
     assert peeker_box.centerx == friend_box.centerx
     assert abs(peeker_box.top - friend_box.top) <= 3
-    assert pygame.transform.average_color(shown) != (0, 0, 0, 0)
 
 
 def test_the_word_stays_off_when_the_parent_wants_none():
@@ -313,16 +324,25 @@ def test_the_word_stays_off_when_the_parent_wants_none():
     assert house.show.word(house.now) is None
 
 
-def test_at_moonlight_the_figures_are_in_the_pages_own_light():
-    levels = []
-    for light in ("day", "moon"):
-        house = House(light=light, **SHOW)
-        crosser = cross(house, "lion")
-        house.run(6.0, step=0.1)
-        rect = crosser.bounds(house.now)
-        levels.append(pygame.transform.average_color(frame_of(house), rect))
-        assert house.show.figures
-    assert levels[0] != levels[1]
+def test_the_figures_are_drawn_in_the_light_they_are_given():
+    """Full light by day and by moon, like a friend; dimmed when they drop as the sun goes down."""
+    house = House(**SHOW)
+    crosser = cross(house, "lion")
+    art, given = house.engine.art, []
+
+    def tone(image):
+        given.append(image)
+        return image
+
+    page = pygame.Surface(SIZE)
+    for step, pose in ((2.5, "idle"), (3.5, "step")):
+        crosser.draw(page, crosser.started + step * STEP_SECONDS, tone)
+        assert given.pop() is art.small("lion", pose) and not given
+
+    until_peek(house)
+    house.run(1.5)
+    house.show.draw(page, house.now, tone)
+    assert given
 
 
 # ---------------------------------------------------------- not in anyone's way
@@ -434,6 +454,17 @@ def test_her_key_on_whoever_is_looking_in_sends_that_one_down_and_up_again(monke
     assert engine.friends_met == house.met == [name]
 
 
+def test_another_key_never_makes_one_that_is_leaving_stay_longer(monkeypatch):
+    house = House(**SHOW)
+    look_in(house, monkeypatch, "cow", "resting")
+    house.until(lambda: not house.show.figures, PEEK_SECONDS + 1.0)
+    house.run(0.76)
+    assert house.show.bounds(house.now)
+    house.tap("D")
+    house.run(0.05)
+    assert house.show.bounds(house.now) == []
+
+
 @pytest.mark.parametrize("into", [0.65, 0.75, 0.85])          # of its 0.8 s sink; then it is gone
 def test_her_key_on_one_that_is_all_but_gone_brings_it_straight_up(monkeypatch, into):
     house = House(**SHOW)
@@ -472,7 +503,7 @@ def test_calls_are_rare_soft_and_never_in_a_figures_first_second():
     assert 8 <= len(calls) <= 600 / CALL_EVERY + 1
     assert {cue.kind for _, cue in house.cues} == {"voice"}        # the narrator is silent
     for at, cue in calls:
-        assert cue.gain == CALL_GAIN == 0.35
+        assert cue.gain == CALL_GAIN == 0.35 and CALL_EVERY == 45.0
         on = max(when for when, name, _ in came if name == cue.name and when <= at)
         assert at - on >= CALL_FROM - 0.06
     assert min(b - a for (a, _), (b, _) in zip(calls, calls[1:])) >= CALL_EVERY - 0.06

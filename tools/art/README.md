@@ -142,6 +142,7 @@ python tools/art/capture.py --stage --out work/capture-stage
 | stage | `busy` (default) | new friends, peekaboo repeats, palm slaps of six keys, ten ducklings, Space and arrows, every 20 s |
 | stage | `party` | friends met, then a party with no beat clock |
 | stage | `evening` | the parent combo, 60 s of dusk, goodnight and the fade to black |
+| stage | `show` | nobody at the keys: small friends crossing, others looking in |
 
 ```powershell
 python -m lilypad.bench --mode classic --scenario heavy

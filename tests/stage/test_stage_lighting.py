@@ -122,6 +122,7 @@ def test_the_key_of_a_friend_in_the_idle_show_glows_softly_and_alone():
     board.engine.show_key, board.engine.friend_key = None, "D"     # the key is pressed: she is met
     board.run(2.0)
     assert light(board.key("D")) > light(soft)
+    assert 0.4 < (light(soft) - light(rest)) / (light(board.key("D")) - light(rest)) < 0.8
     board.engine.show_key, board.engine.friend_key = "D", None
     board.run(2.0)
     assert board.key("D") == soft

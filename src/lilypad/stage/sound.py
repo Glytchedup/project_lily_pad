@@ -116,8 +116,8 @@ class SafeCues(AudioEngine):
 class StageAudio(SafeCues):
     def __init__(self, *args, **kwargs) -> None:
         #: Set by ``runtime.connect``, asked whenever it matters: may a party start now?
-        #: "open"; "held" (a black screen by day, or dusk may be about to begin: a party that
-        #: falls due waits, and friends count); "evening" (it is dropped, and nothing counts
+        #: "open"; "held" (dusk may be about to begin: a party that falls due waits, and
+        #: friends count); "evening" (it is dropped, and nothing counts
         #: towards the next).
         self.party_gate = lambda: "open"
         #: Set by ``runtime.connect``: how many new days have begun. Each starts from nothing.
