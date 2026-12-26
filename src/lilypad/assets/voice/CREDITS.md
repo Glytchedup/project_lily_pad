@@ -160,3 +160,34 @@
 | night/triceratops.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
 | night/brachiosaurus.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
 | night/pterodactyl.ogg | elevenlabs/eleven-v4 | sarah | 2026-12-25 | AI-generated narration |
+| calls/alligator.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/bear.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/brachiosaurus.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/cow.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/duck.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/elephant.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/fox.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/giraffe.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/horse.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/iguana.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/jellyfish.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/koala.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/lion.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/monkey.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/narwhal.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/owl.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/pig.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/pterodactyl.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/quail.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/rabbit.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/sheep.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/stegosaurus.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/trex.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/triceratops.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/unicorn.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/velociraptor.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/whale.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/xrayfish.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| calls/yak.ogg | bytedance-seed/seed-audio-1-0 | - | 2026-12-25 | AI-generated sound effect |
+| calls/zebra.ogg | bytedance-seed/seed-audio-1-5 | - | 2026-12-25 | AI-generated sound effect |
+| night/lullaby.ogg | google/lyria-3-pro-preview | - | 2026-12-25 | AI-generated music |

@@ -473,3 +473,98 @@ file = "night/brachiosaurus.ogg"
 
 [night.pterodactyl]
 file = "night/pterodactyl.ogg"
+
+# Each friend's own call, on the stage (a friend with no row here uses its synthetic cue).
+[calls.alligator]
+file = "calls/alligator.ogg"
+
+[calls.bear]
+file = "calls/bear.ogg"
+
+[calls.brachiosaurus]
+file = "calls/brachiosaurus.ogg"
+
+[calls.cow]
+file = "calls/cow.ogg"
+
+[calls.duck]
+file = "calls/duck.ogg"
+
+[calls.elephant]
+file = "calls/elephant.ogg"
+
+[calls.fox]
+file = "calls/fox.ogg"
+
+[calls.giraffe]
+file = "calls/giraffe.ogg"
+
+[calls.horse]
+file = "calls/horse.ogg"
+
+[calls.iguana]
+file = "calls/iguana.ogg"
+
+[calls.jellyfish]
+file = "calls/jellyfish.ogg"
+
+[calls.koala]
+file = "calls/koala.ogg"
+
+[calls.lion]
+file = "calls/lion.ogg"
+
+[calls.monkey]
+file = "calls/monkey.ogg"
+
+[calls.narwhal]
+file = "calls/narwhal.ogg"
+
+[calls.owl]
+file = "calls/owl.ogg"
+
+[calls.pig]
+file = "calls/pig.ogg"
+
+[calls.pterodactyl]
+file = "calls/pterodactyl.ogg"
+
+[calls.quail]
+file = "calls/quail.ogg"
+
+[calls.rabbit]
+file = "calls/rabbit.ogg"
+
+[calls.sheep]
+file = "calls/sheep.ogg"
+
+[calls.stegosaurus]
+file = "calls/stegosaurus.ogg"
+
+[calls.trex]
+file = "calls/trex.ogg"
+
+[calls.triceratops]
+file = "calls/triceratops.ogg"
+
+[calls.unicorn]
+file = "calls/unicorn.ogg"
+
+[calls.velociraptor]
+file = "calls/velociraptor.ogg"
+
+[calls.whale]
+file = "calls/whale.ogg"
+
+[calls.xrayfish]
+file = "calls/xrayfish.ogg"
+
+[calls.yak]
+file = "calls/yak.ogg"
+
+[calls.zebra]
+file = "calls/zebra.ogg"
+
+# The music box under the sunset. It is streamed from its file and never decoded whole.
+[night.lullaby]
+file = "night/lullaby.ogg"
