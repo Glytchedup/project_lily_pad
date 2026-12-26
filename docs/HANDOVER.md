@@ -1,67 +1,60 @@
-# Handover: put Lily Pad's stage on the Pi
+# Handover: Lily Pad's stage is on the Pi; next, a new memory card
 
-_Written 2026-12-26, after PR #8 was merged._
+_Written 2026-12-26, when the Pi install was finished._
 
 ## Goal
 
-Dave asked for a toddler-first redesign of the keyboard toy for his 20-month-old. It is built and merged.
-What is left is getting it onto the Pi called `lilypad`, which still runs the old version, and
-making the Pi reachable from other networks with Tailscale so that this is the last time it has to be
-on the same network.
+Dave asked for a toddler-first redesign of the keyboard toy for his 20-month-old, installed on the Pi called
+`lilypad` and reachable for later updates from any network. That is done. What is left is moving the toy
+to a new memory card, because the current one damages some of what is written to it.
 
 ## State
 
-- **Merged:** PR https://github.com/Glytchedup/project_lily_pad/pull/8 is in `main` as `0a548ca`, with
-  all GitHub checks green (Python 3.11, 3.13, shell). It holds the stage, the idle show, the nap, taking
-  turns with the pond, the recorded calls, the lullaby and the party's dance line (`PLAN.md` D45 to D53).
+- **In `main`:** the redesign (PR https://github.com/Glytchedup/project_lily_pad/pull/8, `0a548ca`) and these
+  notes with the Pi tools' Tailscale support (PR https://github.com/Glytchedup/project_lily_pad/pull/9).
+- **On the Pi:** `0a548ca`, settings equal to the repo's `config.toml` (`mode = "shuffle"`), Dave's 11 songs
+  with their beat maps, Tailscale. The card is locked and the toy starts by itself. Later commits change
+  only documents and PC tools, so there is nothing to update there.
+- **Checked on the Pi after its last restart:** 1727 installed files and 684 compiled ones read back from
+  the card without damage; filesystem clean; no errors in the toy's log. Left alone, it put on its show,
+  went to sleep and changed over to the pond.
+- **Speed at 1080p on the monitor**, with undervoltage throttling on: party 59.3 fps (p95 17.4 ms, p99 20.0)
+  with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 59.6 (14.3, 16.3); show 59.8 (9.7, 9.8).
+  The stage's memory peaked at 371 MB; the change to the pond took 1.2 to 1.8 s.
 - **Tests:** 7799 passed, 7 skipped on Windows; 7689 passed, 16 skipped on Linux (WSL).
-- **Dave played it on the PC** and said "Looks good", dance line included.
-- **Bench on the PC, 1080p, party, p99 frame:** 3.2 ms with five dancers, 2.6 with three, 2.0 with none.
-- **On the Pi:** installed and running, card locked (see Next step). Nobody has judged the sound or the look there.
+- **Not checked:** nobody has judged the sound, the keyboard lights or the party in the room
+  (`VERIFY.md` section 7d). Dave played it on the PC and said "Looks good".
 - **Contract:** `docs/stage/SPEC-16-idle-ladder.md`; where it disagrees with `docs/stage/SPEC.md`
   (sections 1 to 15), SPEC-16 wins.
 
 ## Next step
 
-**The toy is installed on the Pi's current card and survives a restart. Next: move it to a new card**, which
-Dave is getting. The current one damages some of what is written to it.
+**When Dave has a new microSD (32 GB, A2, SanDisk or Samsung) in the PC's card reader, write it** (memory note
+`pi-headless-flash`; check the disk number first). Then:
 
-What happened on 2026-12-26, with Dave's approval:
-
-- Tailscale and `main` (`0a548ca`) were installed, the settings moved to the repo's `config.toml`
-  (`mode = "shuffle"`; the old file is `/etc/lilypad/config.toml.71dbbd1`), and the 11 beat maps copied.
-- After the relock restart the toy could not start: four installed files, some git objects and a few ext4
-  directories read back damaged. The venv dates from the August install that damaged nine files (memory note
-  `pi-sd-corruption-install`), so it looks like the same card.
-- Dave asked for the install on this card anyway. A forced `fsck`, new copies of the damaged files and a
-  reinstall of `git` fixed it. After the relock restart, read from the card: 1727 installed files match
-  their wheel `RECORD`, 684 `.pyc` files load, the songs match the PC's, the filesystem is clean, and the
-  toy started first time. Left alone, it then put on its show, went to sleep and changed over to the pond.
-- Left on the card: the damaged originals in `/opt/lilypad/.bad` (kept so their blocks are not reused),
-  recovered pieces in `/lost+found`, and about 650 missing documentation and shell-completion files that
-  nothing here needs. `~/project_lily_pad` is now a shallow clone.
-- The Pi's settings from before the repair are in `C:/Project_Data/backups/lilypad-pi-2026-12-26/keep.tgz`.
-
-Then:
-
-1. New microSD (32 GB, A2, SanDisk or Samsung). The kernel also logs undervoltage repeatedly while the toy
-   runs (4.81 V measured), although the supply negotiates 5 A: try another outlet, cable or supply.
-2. Write the new card on the PC (memory note `pi-headless-flash`), `sudo ./install.sh`, copy `music/` with
-   its beat maps, install Tailscale and sign it in **before** locking the card. A beat map must be named
-   exactly like its song.
-3. **After any install on any card, before locking:** `sync`, drop the caches, and compare the installed
-   files with the wheels' `RECORD` (`work/pi/rec.py` on the PC, git-ignored). A damaged file looks fine
-   until then, because it is read from memory.
-4. `VERIFY.md` section 7d with Dave.
-
-Measured on the Pi at 1080p on the monitor, with undervoltage throttling on: party 59.3 fps (p95 17.4 ms,
-p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 59.6 (14.3, 16.3); show 59.8
-(9.7, 9.8). The stage's memory peaked at 371 MB; the change to the pond took 1.8 s and left 480 MB free.
+1. Swap the cards and get Dave's go for the Pi in that session.
+2. `sudo ./install.sh` from `main`. Copy `music/` with its beat maps first: a beat map must be named exactly
+   like its song, and the old card's names for four songs differ from the PC's.
+3. Install Tailscale and sign it in **before** locking the card. Dave removes the old `lilypad` entry and turns
+   key expiry off for the new one.
+4. **Before locking, and again after the restart:** `pwsh tools/pi/pi_run.ps1 -Script tools/pi/check_install.sh`.
+   It must report 0 damaged. A damaged file looks fine until then, because it is read from memory.
+5. Lock the card (deploy recipe, step 5), then `VERIFY.md` section 7d with Dave.
 
 ## Parked / accepted
 
-- **Dave's 11 songs have beat maps on this PC only** (`music/*.beats.json`, git-ignored): copy them to
-  the Pi with the songs. `tools/art/beatmap.py`'s own tempo guess was off for some, so pass `--bpm`,
+- **The current card.** On 2026-12-26 the toy could not start after the relock restart: four installed files, some
+  git objects and a few ext4 directories read back damaged. A forced `fsck`, new copies and a reinstall of
+  `git` fixed it. It looks like the card that damaged nine files in August. Avoid writing to it; if something
+  must be, run `check_install.sh`. Left on it: the damaged originals in `/opt/lilypad/.bad` (so their blocks are
+  not reused), pieces in `/lost+found`, and about 650 missing documentation files that nothing needs.
+  `~/project_lily_pad` there is a shallow clone. Its earlier settings are in
+  `C:/Project_Data/backups/lilypad-pi-2026-12-26/keep.tgz`.
+- **Undervoltage.** The kernel logs it repeatedly while the toy runs (4.81 V measured), although the supply
+  negotiates 5 A. Dave is to try another outlet, then another official 27 W supply.
+- **Tailscale key expiry.** Dave turned it off for `lilypad`, but both machines still reported 2027-06-24 some
+  minutes later. Recheck with `tailscale status --json`. The locked card cannot keep a renewed sign-in.
+- **Beat maps** (`music/*.beats.json`) are git-ignored like the songs. `tools/art/beatmap.py`'s own tempo guess was off for some, so pass `--bpm`,
   and set `PYTHONIOENCODING=utf-8` for file names with special characters.
 - **The parent's goodnight gesture still locks** (both Shifts + Enter, 2 s) for `rest_minutes`. Only a
   nap is ended by any key.
@@ -95,13 +88,12 @@ p99 20.0) with five dancers, 59.4 (17.1, 18.9) with three, so five stays; busy 5
 - **Codex:** name the model on every launch; gate on
   `~/.claude/skills/codex-heavy/wait-memory.ps1 -ReserveGB 4 -PerJobGB 2`; afterwards run
   `~/.claude/hooks/reap-codex-brokers.ps1`.
-- **Tailscale:** the Pi (`lilypad`, `100.96.9.54`) and this PC (`rocky`) are on Dave's tailnet, checked with SSH
-  on 2026-12-26. Both keys expire 2027-06-24. The Pi's card is locked, so a renewed sign-in there would be lost at
-  the next restart: Dave can turn off key expiry for `lilypad` in the Tailscale admin page. Do not run
-  `tailscale login` on the PC while it is signed in: it signs the PC out (`tailscale switch bf35` undid that).
+- **Tailscale:** the Pi (`lilypad`) and this PC share Dave's tailnet, checked with SSH. The addresses are in the
+  memory note `pi-access`. Do not run `tailscale login` on the PC while it is signed in: it signs the PC out
+  (`tailscale switch <id>` from `tailscale switch --list` undoes that).
 - **Try the party on the PC:** `python -m lilypad --dev --config work/party.toml` (five animals earn it;
   `work/` is git-ignored).
-- **Pi access:** `lilypad.local` (IPv6 mDNS; Ethernet `end0` is `192.168.0.131/24`), user `pi`, key
+- **Pi access:** `lilypad.local` on its own network (IPv6 mDNS, Ethernet only), `lilypad` over Tailscale, user `pi`, key
   `~/.ssh/lilypad_ed25519`, passwordless sudo, Git's `ssh.exe`/`scp.exe`. `tools/pi/find_pi.ps1` finds
   it; `tools/pi/pi_run.ps1` runs scripts (`-Script`, `-Command`), restarts (`-Restart`) and fetches.
 - **Monitor:** ASUS VE276 on DRM `HDMI-A-2`; its ALSA card is card 1.
@@ -118,6 +110,7 @@ cover them.
    - `sudo ./install.sh`, which must end with `==> Done`
    - check `/etc/lilypad/config.toml` against the repo for new keys; `install.sh` keeps the existing file
    - `sudo mount -o remount,ro /boot/firmware`
+   - `check_install.sh`, which must report 0 damaged
 4. **(stops app)** Optional smoke test: `sudo /opt/lilypad/venv/bin/python -m lilypad --kiosk --smoke 15 --config /etc/lilypad/config.toml`. Run it with the service stopped and `-Restart`.
 5. **(stops app)** Relock: `sync; sudo raspi-config nonint do_overlayfs 0; sudo systemctl reboot`. Then check:
    - root is `overlayroot overlay`
@@ -155,9 +148,14 @@ Settled; a fresh session builds on them.
 
 ## Files touched
 
-- `src/lilypad/stage/danceline.py`, `petals.py`: new, the line and the flowers.
-- `src/lilypad/stage/party.py`, `engine.py`, `art.py`, `cast.py`, `idleshow.py`, `src/lilypad/lighting/stage.py`,
-  `src/lilypad/config.py`, `config.toml`: wiring, pictures, the lights' swell, `[stage] party_dancers`.
-- `src/lilypad/bench.py`: the party scene presses keys for solos and flowers.
-- `tests/stage/test_danceline.py` and the other stage tests.
-- `music/*.beats.json`: on this PC only, git-ignored.
+- `tools/pi/check_install.sh`: new, reads every installed file back from the card.
+- `tools/pi/find_pi.ps1`, `tools/pi/pi_run.ps1`: `lilypad.local`, else the Tailscale name.
+- `CLAUDE.md`, `README.md`, `CHANGELOG.md`, this file. The retired portfolio registry is gone from them.
+
+## Retro candidates
+
+- Files checked right after an install looked good and were damaged on the card; the toy failed only after the
+  restart. Checking from the card belongs before the lock (now `check_install.sh`).
+- `tailscale login` run on a PC that was already signed in signed it out.
+- Git Bash rewrote `/tmp/...` arguments to `pi_run.ps1 -Fetch`; set `MSYS_NO_PATHCONV=1`.
+- Raspberry Pi Connect was explored for a while before its entry proved months old.

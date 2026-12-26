@@ -373,9 +373,11 @@ On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pyt
 ## Status / gotchas
 
 - Target OS is Raspberry Pi OS Lite 64-bit **Trixie** (research bumped it from
-  the spec's Bookworm — see RESEARCH.md §0); everything hardware-facing is
-  unverified on real metal until VERIFY.md is run on-device.
-- The stage is unverified on device (`VERIFY.md` §7d).
+  the spec's Bookworm — see RESEARCH.md §0).
+- The stage runs on the Pi since 2026-12-26; sound, lights and look in the room are still to be judged
+  (`VERIFY.md` §7d).
+- After any install on the Pi, run `tools/pi/check_install.sh` before locking the card: its card has damaged
+  files that looked fine until the restart.
 - The pond plays the synthesised animal cues; the recorded calls (`assets/voice/calls`) are the stage's.
 - The classic kit's `step` pictures (`assets/painted`) have a flat cut where two paintings were joined;
   the stage kit's are mended (`stage_eyes.MEND`).

@@ -6,6 +6,11 @@ pre-1.0, so everything lands under Unreleased until first on-device verification
 
 ## [Unreleased]
 
+### Added (2026-12-26, on the Pi)
+- **The stage is installed on the Pi** and holds 59 to 60 fps at 1080p with five dancers.
+- `tools/pi/check_install.sh` reads every installed file back from the memory card and names the damaged ones.
+- `find_pi.ps1` and `pi_run.ps1` reach the Pi over Tailscale when the PC is on another network.
+
 ### Added (2026-12-26, the toy never stops answering; exploratory branch `explore/toddler-first-redesign`)
 Unverified on device; the on-device items are in `VERIFY.md` §7d. Why it is built this way: `PLAN.md` D49 to D53.
 
