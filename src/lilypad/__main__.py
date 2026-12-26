@@ -18,118 +18,14 @@ import time
 from pathlib import Path
 
 from . import frame_dump
-from .audio.engine import PHRASE_WINDOW, AudioEngine
-from .effects.animals import ANIMAL_LETTERS, ANIMAL_VOICES
-from .lighting.base import LightingEngine
+# The tools and tests take the pond's own classes from here.
+from .rotation import PlaygroundAudio, PlaygroundLighting, Turns, _mirror_frame  # noqa: F401
 from .stats import ComboFilter, PlayStats
 from .summary import run_summary
 
 log = logging.getLogger("lilypad")
 
 DEFAULT_CONFIG_PATHS = ("/etc/lilypad/config.toml", "config.toml")
-
-
-class PlaygroundAudio(AudioEngine):
-    """Connect the narrator's existing reward event and the actual playing track to the scene."""
-
-    def __init__(self, *args, party_show=True, **kwargs):
-        super().__init__(*args, party_show=party_show, **kwargs)
-        self._parties = self._alphabets = 0
-        self._last_wow = float("-inf")
-        self._wow_at = None
-        self._letter_cue = (None, float("-inf"))
-
-    def on_action(self, action):
-        super().on_action(action)
-        if action.kind == "letter":
-            self._letter_cue = (ANIMAL_LETTERS.get(action.letter.upper()), self._clock())
-
-    def storybook_shown(self, letter, animal, source):
-        now = self._clock()
-        if self.phrases and self._narrator is not None:
-            self._phrase_wanted = (letter, now + PHRASE_WINDOW)
-        # A prefetched encore often opens in the very input frame that
-        # sounded its animal. Layering a second copy would double its level.
-        last_animal, sounded = self._letter_cue
-        if source == "encore" and animal == last_animal and now - sounded < .1:
-            return
-        if cue := ANIMAL_VOICES.get(animal):
-            self._play(cue, "boing")
-
-    def narrate(self, event, now=None):
-        now = self._clock() if now is None else now
-        if event == "party_start":
-            self._parties += 1
-            if self._parties % 2 == 0:
-                event = "lily_party"
-            if self._parties % 3 == 0 and now - self._last_wow >= 120:
-                self._wow_at = now
-        elif event == "alphabet_complete":
-            self._alphabets += 1
-            if self._alphabets % 2 == 0:
-                event = "lily_all"
-        return super().narrate(event, now)
-
-    def tick(self, now):
-        super().tick(now)
-        if self._wow_at is not None:
-            elapsed = now - self._wow_at
-            if elapsed > 6 or not self.party_active:
-                self._wow_at = None
-            elif elapsed >= 1.5 and self._praise_wanted is None:
-                super().narrate("lily_wow", now)
-                self._last_wow, self._wow_at = now, None
-
-
-class _SceneTracks(dict):
-    """Supply a background layer through the lighting compositor's track protocol.
-
-    Only animal entries occupy tracked slots. The compositor requests pixels
-    at its own frame rate, then paints animals, blooms and key feedback above.
-    """
-
-    def __init__(self, scene):
-        super().__init__()
-        self.scene = scene
-
-    def values(self):
-        if self.scene.show is not None or self.scene.parade is not None:
-            yield self
-        yield from super().values()
-
-    def pixels(self, now):
-        for r, row in enumerate(self.scene.lighting_frame()):
-            for c, colour in enumerate(row):
-                yield r, c, colour
-
-
-class PlaygroundLighting(LightingEngine):
-    def __init__(self, backend, scene, **kwargs):
-        super().__init__(backend, **kwargs)
-        self._tracks = _SceneTracks(scene)
-        self._mash_held = False
-
-    def set_mash(self, on):
-        self._mash_held = on
-
-    def tick(self, now):
-        # The standalone mash strobe bypasses all other layers. Keep the
-        # choreography and individual key flashes visible throughout the show.
-        scene = self._tracks.scene
-        super().set_mash(self._mash_held and scene.show is None and scene.parade is None)
-        super().tick(now)
-
-
-def _mirror_frame(engine, lighting, previous, now):
-    live = list(engine.tracked())
-    current = {row[0] for row in live}
-    for token in previous - current:
-        lighting.untrack(token)
-    for row in live:
-        lighting.track(*row, now)
-    for x, y, colour in engine.blooms:
-        lighting.bloom(x, y, colour, now)
-    return current
 
 
 def _default_mode() -> str:
@@ -333,14 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     import pygame
 
     from .config import load as load_config
-    from .effects.engine import EffectEngine
     from .escape import EscapeHatch
     from .input.mapper import KeyMapper
-    from .lighting import make_backend
     from .stage import runtime
 
     cfg = load_config(_find_config(args.config))
-    staged = runtime.is_stage(cfg)
 
     pygame.init()
     # After pygame.init(), which installs SDL's own handlers, and before the
@@ -359,26 +252,26 @@ def main(argv: list[str] | None = None) -> int:
     size = screen.get_size()
     log.info("mode=%s display=%sx%s", "kiosk" if kiosk else "dev", *size)
 
+    # Lighting: kiosk defaults to config/auto; dev defaults to mock
+    lighting_pref = args.lighting or (cfg.lighting.backend if kiosk else "mock")
+    stats = PlayStats()
+    play = ComboFilter(stats, cfg.escape.combo)     # the exit gesture is not the child's play
+
     # Must happen before the first sprite is cached, and after the display
     # exists so the probe can build a real surface.
     from .effects import critter
     from .effects.animal_art import set_art_mode
-    from .effects.animals import prewarm
     from .effects.assets import asset_root
-    from .effects.glow import set_fx_style
-    from .effects.layout import layout_for
     root = asset_root(kiosk=kiosk)
     set_art_mode(cfg.effects.animal_art, root=root)
     critter.set_pip_art(cfg.effects.pip_art, root=root)
-    if not staged:
-        # The stage shows none of this and builds its own pictures; the Pi has no room for both.
-        # (The two calls above only choose a route: the parent's exit card draws with it.)
-        from .effects import letters
-        letters.set_letter_art(cfg.effects.animal_art, root=root)
-        letters.set_eye_art(cfg.effects.animal_art, root=root)
-        set_fx_style(cfg.effects.fx_style, root=root)
-        prewarm(size[1], screen_width=size[0], max_sprite_width=cfg.effects.max_sprite_width,
-                layout=layout_for(cfg.scene.world))
+    turns = Turns(cfg, size, root=root, kiosk=kiosk, lighting=lighting_pref, play=play,
+                  lily_seed=42 if args.smoke else None)
+    if not runtime.is_stage(cfg):
+        # The stage shows none of this and builds its own pictures: with the two taking turns it
+        # is loaded when the pond's first turn comes. (The two calls above only choose a route:
+        # the parent's exit card draws with it.)
+        turns.prewarm()
 
     # Input backend
     if args.smoke is not None:
@@ -392,53 +285,11 @@ def main(argv: list[str] | None = None) -> int:
         input_backend = SdlInputBackend()
     input_backend.start()
 
-    # Lighting: kiosk defaults to config/auto; dev defaults to mock
-    lighting_pref = args.lighting or (cfg.lighting.backend if kiosk else "mock")
-    if staged:
-        engine = runtime.build_engine(size, cfg, root=root)
-        lighting = runtime.build_lighting(make_backend(lighting_pref), cfg)
-        audio = runtime.build_audio(cfg, kiosk=kiosk)
-        runtime.connect(engine, audio)
-    else:
-        engine = EffectEngine.from_config(size, cfg, root=root, lily_seed=42 if args.smoke else None)
-        lighting = PlaygroundLighting(make_backend(lighting_pref), engine,
-                                      fps=cfg.lighting.fps,
-                                      brightness=cfg.lighting.brightness,
-                                      mirror_animals=cfg.lighting.mirror_animals)
-
-        audio = PlaygroundAudio(Path("assets/sounds/generated") if not kiosk
-                            else Path("/opt/lilypad/sounds"),
-                            mute=cfg.audio.mute, volume=cfg.audio.volume,
-                            voice=cfg.audio.voice, phrases=cfg.audio.phrases,
-                            count_aloud=cfg.audio.count_aloud, party_show=cfg.music.party_show,
-                            key_notes=cfg.music.key_notes,
-                            tunes=cfg.music.tunes,
-                            tune_volume=cfg.music.tune_volume,
-                            background_folder=Path(cfg.music.background_folder) if not kiosk
-                                              else Path("/opt/lilypad") / cfg.music.background_folder,
-                            fade_after=cfg.music.fade_after,
-                            reward_seconds=cfg.music.reward_seconds,
-                            reward_presses=cfg.music.reward_presses,
-                            reward_window=cfg.music.reward_window,
-                            reward_rule=cfg.music.reward_rule,
-                            reward_animals=cfg.music.reward_animals,
-                            reward_min_gap=cfg.music.reward_min_gap,
-                            bundled_tracks=cfg.music.bundled_tracks, reward_source=cfg.music.reward_source,
-                            party_volume=cfg.music.party_volume,
-                            party_duck=cfg.music.party_duck)
+    engine, audio, lighting, staged = turns.start()
 
     mapper = KeyMapper(chord_window=cfg.effects.chord_window)
     escape = EscapeHatch(combo=cfg.escape.combo,
                          hold_seconds=cfg.escape.hold_seconds)
-    stats = PlayStats()
-    play = ComboFilter(stats, cfg.escape.combo)     # the exit gesture is not the child's play
-    def animal_shown(name, now):
-        play.on_animal(name, now)
-        audio.note_animal(name, now)   # the "animals" reward rule counts these
-
-    engine.on_animal = animal_shown
-    if engine.storybook is not None:
-        engine.storybook.on_show.append(audio.storybook_shown)
 
     clock = pygame.time.Clock()
     tracked = set()
@@ -549,6 +400,12 @@ def main(argv: list[str] | None = None) -> int:
                 tracked = _mirror_frame(engine, lighting, tracked, now)
             lighting.tick(now)
             engine.note_frame_time(time.perf_counter() - frame_start)
+            if running and not _stop_requested and turns.due(now):
+                # Let go of this one before the next is built: a Pi has no room for both.
+                engine = audio = lighting = None
+                tracked = set()
+                engine, audio, lighting, staged = turns.change()
+                clock.tick()        # the time it took belongs to no frame
         if escaped and args.smoke is None and cfg.escape.summary_seconds > 0 and not _stop_requested:
             try:
                 def summary_poll():
@@ -567,9 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 1
     finally:
         input_backend.stop()
-        lighting.close()
-        audio.close()
-        engine.close()
+        turns.close()
         pygame.quit()
     return exit_code
 
