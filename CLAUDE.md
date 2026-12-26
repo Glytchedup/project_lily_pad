@@ -382,7 +382,7 @@ On a headless box run `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pyt
 - The lighting keymap (`lighting/keymap.py`) is documentation-derived; ripple
   origins may need on-device nudging (cosmetic only).
 - **Pi access from Windows:** `tools/pi/find_pi.ps1` finds the Pi (read-only). `tools/pi/pi_run.ps1` runs
-  remote scripts and fetches files; plain PowerShell-to-ssh pipes add CR to every line. Deploy steps and
+  remote scripts and fetches files. Both use `lilypad.local` on the Pi's network, else its Tailscale name `lilypad`; plain PowerShell-to-ssh pipes add CR to every line. Deploy steps and
   every step that stops the app are listed in `docs/HANDOVER.md`.
 - `install.sh` is the single source of deployment truth; keep unit/udev/sysctl
   files in `deploy/` and the installer in sync.
