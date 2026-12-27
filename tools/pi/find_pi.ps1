@@ -1,9 +1,9 @@
 <#
-Find the Lily Pad Raspberry Pi on the local network and confirm it over SSH. Read-only.
+Find the Lily Pad Raspberry Pi on the local network or over Tailscale, and confirm it over SSH. Read-only.
 
     pwsh tools/pi/find_pi.ps1            # prints the IP and a status line, exit 0 when found
 
-Order: mDNS (lilypad.local) -> ARP cache for Raspberry Pi MAC prefixes -> ping-sweep the local DHCP subnet
+Order: mDNS (lilypad.local) -> the Tailscale name (lilypad) -> ARP cache for Raspberry Pi MAC prefixes -> ping-sweep the local DHCP subnet
 then ARP again -> SSH-probe every live host with the Pi key. A host only counts once `ssh pi@<ip> hostname`
 answers `lilypad` with ~/.ssh/lilypad_ed25519, so a stray router or NAS with port 22 open is never mistaken for it.
 #>
@@ -27,7 +27,10 @@ function Report([string]$ip, [string]$how) {
 try { $r = Resolve-DnsName "$HostName.local" -ErrorAction Stop | Where-Object IPAddress | Select-Object -First 1 } catch { $r = $null }
 if ($r -and (Test-LilyPad $r.IPAddress)) { Report $r.IPAddress 'mDNS' }
 
-# 2/3. ARP for Raspberry Pi OUIs, sweeping the subnet first if needed
+# 2. Tailscale, when this PC is signed in to the same account
+if (Test-LilyPad $HostName) { Report $HostName 'Tailscale' }
+
+# 3. ARP for Raspberry Pi OUIs, sweeping the subnet first if needed
 $ouis = '^(2c-cf-67|d8-3a-dd|dc-a6-32|e4-5f-01|b8-27-eb|28-cd-c1|88-a2-9e)'
 function Get-PiCandidates { Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.LinkLayerAddress -and $_.LinkLayerAddress.ToLower() -match $ouis -and $_.State -ne 'Unreachable' } }
 foreach ($n in Get-PiCandidates) { if (Test-LilyPad $n.IPAddress) { Report $n.IPAddress "ARP $($n.LinkLayerAddress)" } }
@@ -51,5 +54,5 @@ foreach ($n in $live) {
     $open = $c.ConnectAsync($n.IPAddress, 22).Wait(700); $c.Close()
     if ($open -and (Test-LilyPad $n.IPAddress)) { Report $n.IPAddress 'SSH probe' }
 }
-Write-Output "NOT FOUND: the Pi is off, not on Ethernet, or on another network. It has no working Wi-Fi config (see docs/HANDOVER.md)."
+Write-Output "NOT FOUND: the Pi is off, not on Ethernet, or on another network and not on Tailscale. It has no working Wi-Fi config (see docs/HANDOVER.md)."
 exit 1

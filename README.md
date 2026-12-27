@@ -22,7 +22,8 @@ starts, and one still waiting then is dropped. A new day starts the count toward
 
 **Classic** (`mode = "classic"`, and the pond's turn in `shuffle`) is the busy pond, and the
 list below, *The sound* and *The pond* describe it. A Pi set up before the stage keeps its config and stays classic until you
-add the `[experience]` table. The stage is unverified on device.
+add the `[experience]` table. The stage runs on the Pi; `VERIFY.md` §7d lists what is
+still to be judged in the room.
 
 - **Letters** → giant colored letter + burst + **an animal for every letter** (+ spoken letter)
 - **Numbers** → that many shapes pop in, count-along (+ spoken number)

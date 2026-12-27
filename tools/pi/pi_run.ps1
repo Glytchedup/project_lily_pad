@@ -12,7 +12,8 @@ kiosk stopped. This script normalises the script to LF, copies it over with scp,
 always finishes with `sudo systemctl start lilypad` and checks that the service is active.
 -Fetch copies bytes with scp. Do not use Set-Content for this: it drops the file's line breaks.
 
-The script runs as `pi`, which has passwordless sudo. Target: pi@lilypad.local (override with -HostName).
+The script runs as `pi`, which has passwordless sudo. Target: pi@lilypad.local on the
+Pi's own network, or the Tailscale name `lilypad` from anywhere else (override with -HostName).
 Exit code: the remote script's exit code, or 1 when -Restart could not bring the service back.
 #>
 param(
@@ -21,12 +22,17 @@ param(
     [switch]$Restart,
     [string]$Fetch,
     [string]$To,
-    [string]$HostName = 'lilypad.local',
+    [string]$HostName,
     [string]$Key = "$HOME/.ssh/lilypad_ed25519"
 )
 $ErrorActionPreference = 'Stop'
 $git = 'C:\Program Files\Git\usr\bin'
 $opts = @('-i', $Key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR')
+if (-not $HostName) {
+    # lilypad.local answers only on the Pi's own network; `lilypad` is its Tailscale name.
+    $local = Resolve-DnsName 'lilypad.local' -QuickTimeout -ErrorAction SilentlyContinue | Where-Object IPAddress
+    $HostName = if ($local) { 'lilypad.local' } else { 'lilypad' }
+}
 $target = "pi@$HostName"
 
 if ($Fetch) {
